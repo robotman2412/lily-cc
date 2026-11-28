@@ -314,6 +314,7 @@ static bool strength_reduce_expr(ir_insn_t *expr) {
         return false;
     }
 
+#define dest expr->returns[0].dest_var
 #define prim expr->returns[0].dest_var->prim_type
 #define lhs  expr->operands[0]
 #define rhs  expr->operands[1]
@@ -323,16 +324,26 @@ static bool strength_reduce_expr(ir_insn_t *expr) {
         return false;
     }
 
-    if (oper == IR_OP2_mul && lhs.type == IR_OPERAND_TYPE_CONST && rhs.type != IR_OPERAND_TYPE_CONST) {
-        ir_operand_t tmp = lhs;
-        lhs              = rhs;
-        rhs              = tmp;
-    }
-    if (rhs.type != IR_OPERAND_TYPE_CONST) {
-        return false;
-    }
-    ir_const_t p_rhs = ir_const_abs(rhs.iconst);
+    ir_const_t one = {
+        .prim_type = prim,
+        .const128  = ui128(1),
+    };
 
+    // RHS must be a constant operand.
+    if (rhs.type != IR_OPERAND_TYPE_CONST) {
+        ir_op2_type_t commuted = ir_op2_get_commuted(oper);
+        if (commuted != IR_N_OP2 && lhs.type == IR_OPERAND_TYPE_CONST) {
+            // Can commute operands to fix RHS.
+            ir_operand_t tmp = lhs;
+            lhs              = rhs;
+            rhs              = tmp;
+            oper             = commuted;
+        } else {
+            return false;
+        }
+    }
+
+    ir_const_t p_rhs = ir_const_abs(rhs.iconst);
     if ((oper == IR_OP2_divs || oper == IR_OP2_rems) && ir_const_popcnt(p_rhs) == 1) {
         ir_func_t *func       = expr->code->func;
         ir_const_t mask       = {.prim_type = prim, .const128 = sub128(p_rhs.const128, ui128(1))};
@@ -372,10 +383,10 @@ static bool strength_reduce_expr(ir_insn_t *expr) {
             ir_insn_set_operand(expr, 1, IR_OPERAND_CONST(shift));
             oper = IR_OP2_shrs;
             if (negative) {
-                ir_retval_t dest     = expr->returns[0];
+                ir_retval_t tmpvar   = expr->returns[0];
                 ir_var_t   *quotient = ir_var_create(func, prim, NULL);
                 ir_insn_set_return(expr, 0, IR_RETVAL_VAR(quotient));
-                ir_add_expr1(IR_AFTER_INSN(expr), dest, IR_OP1_neg, IR_OPERAND_VAR(quotient));
+                ir_add_expr1(IR_AFTER_INSN(expr), tmpvar, IR_OP1_neg, IR_OPERAND_VAR(quotient));
             }
         }
         return true;
@@ -389,9 +400,8 @@ static bool strength_reduce_expr(ir_insn_t *expr) {
 
     } else if (oper == IR_OP2_remu && ir_const_popcnt(rhs.iconst) == 1) {
         // Replace a modulo with a bitwise AND.
-        ir_const_t one = {.prim_type = rhs.iconst.prim_type, .const128 = i128(1)};
-        rhs.iconst     = ir_calc2(IR_OP2_sub, rhs.iconst, one);
-        oper           = IR_OP2_band;
+        rhs.iconst = ir_calc2(IR_OP2_sub, rhs.iconst, one);
+        oper       = IR_OP2_band;
         return true;
 
     } else if (oper == IR_OP2_mul && ir_const_popcnt(rhs.iconst) == 1 && !ir_const_is_negative(rhs.iconst)) {
@@ -400,8 +410,31 @@ static bool strength_reduce_expr(ir_insn_t *expr) {
         rhs.iconst.consth = 0;
         oper              = IR_OP2_shl;
         return true;
+
+    } else if (
+        ((oper == IR_OP2_seq || oper == IR_OP2_sleu) && ir_calc1(IR_OP1_seqz, rhs.iconst).constl)
+        || (oper == IR_OP2_sltu && ir_calc2(IR_OP2_seq, rhs.iconst, one).constl)
+    ) {
+        // Comparison equality to zero.
+        ir_var_t *tmpvar = ir_var_create(expr->code->func, prim, NULL);
+        ir_add_expr1(IR_AFTER_INSN(expr), IR_RETVAL_VAR(tmpvar), IR_OP1_seqz, lhs);
+        ir_var_replace(dest, IR_OPERAND_VAR(tmpvar));
+        ir_var_delete(dest);
+        return true;
+
+    } else if (
+        ((oper == IR_OP2_sne || oper == IR_OP2_sgtu) && ir_calc1(IR_OP1_seqz, rhs.iconst).constl)
+        || (oper == IR_OP2_sgeu && ir_calc2(IR_OP2_seq, rhs.iconst, one).constl)
+    ) {
+        // Comparison inequality to zero.
+        ir_var_t *tmpvar = ir_var_create(expr->code->func, prim, NULL);
+        ir_add_expr1(IR_AFTER_INSN(expr), IR_RETVAL_VAR(tmpvar), IR_OP1_snez, lhs);
+        ir_var_replace(dest, IR_OPERAND_VAR(tmpvar));
+        ir_var_delete(dest);
+        return true;
     }
 
+#undef dest
 #undef prim
 #undef lhs
 #undef rhs
@@ -600,6 +633,138 @@ bool opt_dead_code(ir_func_t *func) {
 
 
 
+static inline bool const_prop_expr1(ir_insn_t *expr) {
+#define operand       (expr->operands[0])
+#define operand_var   (expr->operands[0].var)
+#define p_operand     (pred->operands[0])
+#define p_operand_var (pred->operands[0].var)
+#define return_var    (expr->returns[0].dest_var)
+
+    ir_insn_t *pred = NULL;
+    if (operand.type == IR_OPERAND_TYPE_VAR && operand_var->assigned_at.len == 1) {
+        pred = set_next(&operand_var->assigned_at, NULL)->value;
+    }
+
+    if (expr->op1 == IR_OP1_snez && pred && pred->type == IR_INSN_EXPR1 && pred->op1 == IR_OP1_zeroext
+        && p_operand.type == IR_OPERAND_TYPE_VAR && p_operand_var->prim_type == IR_PRIM_bool) {
+        // Check for cast from bool to int and then back.
+        // This optimization is specifically useful for the C frontend.
+        ir_var_replace(return_var, p_operand);
+        ir_var_delete(return_var);
+        return true;
+
+    } else if (
+        (expr->op1 == IR_OP1_seqz || expr->op1 == IR_OP1_bneg) && pred && pred->type == IR_INSN_EXPR1
+        && (pred->op1 == IR_OP1_seqz || pred->op1 == IR_OP1_snez)
+    ) {
+        // Negation of unary comparison.
+        // Propagate inverse comparison into this instruction.
+        expr->op1 = pred->op1 == IR_OP1_seqz ? IR_OP1_snez : IR_OP1_seqz;
+        ir_insn_set_operand(expr, 0, p_operand);
+        return true;
+
+    } else if (
+        (expr->op1 == IR_OP1_seqz || expr->op1 == IR_OP1_bneg) && operand_var->used_at.len == 1 && pred
+        && pred->type == IR_INSN_EXPR2 && ir_op2_is_compare(pred->op2)
+    ) {
+        // Negation of binary comparison used only once.
+        pred->op2 = ir_op2_compare_negate(pred->op2);
+        ir_var_replace(return_var, IR_OPERAND_VAR(operand_var));
+        ir_var_delete(return_var);
+        return true;
+
+    } else if (operand.type == IR_OPERAND_TYPE_CONST) {
+        // Calculate unary expression at compile time.
+        ir_const_t iconst;
+        if (expr->op1 == IR_OP1_mov) {
+            iconst = operand.iconst;
+        } else if (expr->op1 == IR_OP1_bitcast) {
+            iconst = ir_trim_const(operand.iconst, false);
+            if (expr->returns[0].type == IR_RETVAL_TYPE_VAR) {
+                iconst.prim_type = return_var->prim_type;
+            }
+        } else if (expr->op1 == IR_OP1_zeroext) {
+            iconst = ir_cast(return_var->prim_type, operand.iconst, false);
+        } else if (expr->op1 == IR_OP1_signext) {
+            iconst = ir_cast(return_var->prim_type, operand.iconst, true);
+        } else {
+            iconst = ir_calc1(expr->op1, operand.iconst);
+        }
+        ir_var_replace(return_var, IR_OPERAND_CONST(iconst));
+        ir_var_delete(return_var);
+        return true;
+
+    } else if (
+        operand.type == IR_OPERAND_TYPE_VAR && return_var->prim_type == operand_var->prim_type
+        && (expr->op1 == IR_OP1_bitcast || expr->op1 == IR_OP1_zeroext || expr->op1 == IR_OP1_signext
+            || expr->op1 == IR_OP1_mov
+            // Second clause checks for casting bool to bool again.
+            || (expr->op1 == IR_OP1_snez && return_var->prim_type == IR_PRIM_bool))
+    ) {
+        // Move between two variables of the same type; replace the destination.
+        ir_var_replace(return_var, IR_OPERAND_VAR(operand_var));
+        ir_var_delete(return_var);
+        return true;
+    }
+
+    return false;
+
+#undef operand
+#undef operand_var
+#undef p_operand
+#undef p_operand_var
+#undef return_var
+}
+
+static inline bool const_prop_expr2(ir_insn_t *expr) {
+    if (expr->operands[0].type == IR_OPERAND_TYPE_CONST && expr->operands[1].type == IR_OPERAND_TYPE_CONST) {
+        // Calculate binary expression at compile time.
+        ir_const_t iconst = ir_calc2(expr->op2, expr->operands[0].iconst, expr->operands[1].iconst);
+        ir_var_replace(expr->returns[0].dest_var, IR_OPERAND_CONST(iconst));
+        ir_var_delete(expr->returns[0].dest_var);
+        return true;
+    } else if (
+        expr->op2 == IR_OP2_mul
+        && ((expr->operands[1].type == IR_OPERAND_TYPE_CONST && expr->operands[1].iconst.consth == 0
+             && expr->operands[1].iconst.constl == 0)
+            || (expr->operands[0].type == IR_OPERAND_TYPE_CONST && expr->operands[0].iconst.consth == 0
+                && expr->operands[0].iconst.constl == 0))
+    ) {
+        // Multiply by zero; replace with constant zero.
+        ir_var_replace(
+            expr->returns[0].dest_var,
+            (ir_operand_t){
+                .type   = IR_OPERAND_TYPE_CONST,
+                .iconst = {
+                    .prim_type = expr->returns[0].dest_var->prim_type,
+                    .constl    = 0,
+                    .consth    = 0,
+                },
+            }
+        );
+        ir_var_delete(expr->returns[0].dest_var);
+        return true;
+    } else if (
+        (expr->op2 == IR_OP2_mul || expr->op2 == IR_OP2_divu) && expr->operands[1].type == IR_OPERAND_TYPE_CONST
+        && expr->operands[1].iconst.consth == 0 && expr->operands[1].iconst.constl == 1
+    ) {
+        // Multiply / divide by one (rhs version); replace with variable.
+        ir_var_replace(expr->returns[0].dest_var, expr->operands[0]);
+        ir_var_delete(expr->returns[0].dest_var);
+        return true;
+    } else if (
+        expr->op2 == IR_OP2_mul && expr->operands[0].type == IR_OPERAND_TYPE_CONST
+        && expr->operands[0].iconst.consth == 0 && expr->operands[0].iconst.constl == 1
+    ) {
+        // Multiply by one (lhs version); replace with variable.
+        ir_var_replace(expr->returns[0].dest_var, expr->operands[1]);
+        ir_var_delete(expr->returns[0].dest_var);
+        return true;
+    }
+
+    return false;
+}
+
 // Try to constant-propagate a single expression.
 static bool const_prop_expr(ir_insn_t *expr) {
     if (expr->type == IR_INSN_COMBINATOR) {
@@ -623,103 +788,10 @@ static bool const_prop_expr(ir_insn_t *expr) {
         }
     }
 
-    // Check for cast from bool to int and then back.
-    // This optimization is specifically useful for the C frontend.
-    if (expr->type == IR_INSN_EXPR1 && expr->op1 == IR_OP1_snez && expr->operands[0].type == IR_OPERAND_TYPE_VAR
-        && expr->operands[0].var->assigned_at.len == 1) {
-        ir_insn_t *pred = set_next(&expr->operands[0].var->assigned_at, NULL)->value;
-        if (pred->type == IR_INSN_EXPR1 && pred->op1 == IR_OP1_mov && pred->operands[0].type == IR_OPERAND_TYPE_VAR
-            && pred->operands[0].var->prim_type == IR_PRIM_bool) {
-            ir_var_replace(expr->returns[0].dest_var, pred->operands[0]);
-            ir_var_delete(expr->returns[0].dest_var);
-            return true;
-        }
-    }
-
-    if (expr->type == IR_INSN_EXPR1 && expr->operands[0].type == IR_OPERAND_TYPE_CONST) {
-        // Calculate unary expression at compile time.
-        ir_const_t iconst;
-        if (expr->op1 == IR_OP1_mov) {
-            iconst = expr->operands[0].iconst;
-        } else if (expr->op1 == IR_OP1_bitcast) {
-            iconst = ir_trim_const(expr->operands[0].iconst, false);
-            if (expr->returns[0].type == IR_RETVAL_TYPE_VAR) {
-                iconst.prim_type = expr->returns[0].dest_var->prim_type;
-            }
-        } else if (expr->op1 == IR_OP1_zeroext) {
-            iconst = ir_cast(expr->returns[0].dest_var->prim_type, expr->operands[0].iconst, false);
-        } else if (expr->op1 == IR_OP1_signext) {
-            iconst = ir_cast(expr->returns[0].dest_var->prim_type, expr->operands[0].iconst, true);
-        } else {
-            iconst = ir_calc1(expr->op1, expr->operands[0].iconst);
-        }
-        ir_var_replace(expr->returns[0].dest_var, IR_OPERAND_CONST(iconst));
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
-    } else if (
-        expr->type == IR_INSN_EXPR2 && expr->operands[0].type == IR_OPERAND_TYPE_CONST
-        && expr->operands[1].type == IR_OPERAND_TYPE_CONST
-    ) {
-        // Calculate binary expression at compile time.
-        ir_const_t iconst = ir_calc2(expr->op2, expr->operands[0].iconst, expr->operands[1].iconst);
-        ir_var_replace(expr->returns[0].dest_var, IR_OPERAND_CONST(iconst));
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
-    } else if (
-        expr->type == IR_INSN_EXPR1 && expr->operands[0].type == IR_OPERAND_TYPE_VAR
-        && expr->returns[0].dest_var->prim_type == expr->operands[0].var->prim_type
-        && (expr->op1 == IR_OP1_mov
-            // Second clause checks for casting bool to bool again.
-            || (expr->op1 == IR_OP1_snez && expr->returns[0].dest_var->prim_type == IR_PRIM_bool))
-    ) {
-        // Move between two variables of the same type; replace the destination.
-        ir_var_replace(expr->returns[0].dest_var, IR_OPERAND_VAR(expr->operands[0].var));
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
-    } else if (
-        expr->type == IR_INSN_EXPR2 && expr->op2 == IR_OP2_mul
-        && ((expr->operands[1].type == IR_OPERAND_TYPE_CONST && expr->operands[1].iconst.consth == 0
-             && expr->operands[1].iconst.constl == 0)
-            || (expr->operands[0].type == IR_OPERAND_TYPE_CONST && expr->operands[0].iconst.consth == 0
-                && expr->operands[0].iconst.constl == 0))
-    ) {
-        // Multiply by zero; replace with constant zero.
-        ir_var_replace(
-            expr->returns[0].dest_var,
-            (ir_operand_t){
-                .type   = IR_OPERAND_TYPE_CONST,
-                .iconst = {
-                    .prim_type = expr->returns[0].dest_var->prim_type,
-                    .constl    = 0,
-                    .consth    = 0,
-                },
-            }
-        );
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
-    } else if (
-        expr->type == IR_INSN_EXPR2 && (expr->op2 == IR_OP2_mul || expr->op2 == IR_OP2_divu)
-        && expr->operands[1].type == IR_OPERAND_TYPE_CONST && expr->operands[1].iconst.consth == 0
-        && expr->operands[1].iconst.constl == 1
-    ) {
-        // Multiply / divide by one (rhs version); replace with variable.
-        ir_var_replace(expr->returns[0].dest_var, expr->operands[0]);
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
-    } else if (
-        expr->type == IR_INSN_EXPR2 && expr->op2 == IR_OP2_mul && expr->operands[0].type == IR_OPERAND_TYPE_CONST
-        && expr->operands[0].iconst.consth == 0 && expr->operands[0].iconst.constl == 1
-    ) {
-        // Multiply by one (lhs version); replace with variable.
-        ir_var_replace(expr->returns[0].dest_var, expr->operands[1]);
-        ir_var_delete(expr->returns[0].dest_var);
-        return true;
-
+    if (expr->type == IR_INSN_EXPR1) {
+        return const_prop_expr1(expr);
+    } else if (expr->type == IR_INSN_EXPR2) {
+        return const_prop_expr2(expr);
     } else {
         return false;
     }

@@ -182,6 +182,98 @@ __attribute__((const)) static inline ir_sign_t ir_op2_get_sign(ir_op2_type_t op2
     UNREACHABLE();
 }
 
+__attribute__((const)) static inline bool ir_op2_is_compare(ir_op2_type_t op2) {
+    switch (op2) {
+        case IR_OP2_sgtu:
+        case IR_OP2_sleu:
+        case IR_OP2_sltu:
+        case IR_OP2_sgeu:
+        case IR_OP2_sgts:
+        case IR_OP2_sles:
+        case IR_OP2_slts:
+        case IR_OP2_sges:
+        case IR_OP2_seq:
+        case IR_OP2_sne: return true;
+        case IR_OP2_add:
+        case IR_OP2_sub:
+        case IR_OP2_mul:
+        case IR_OP2_divu:
+        case IR_OP2_remu:
+        case IR_OP2_divs:
+        case IR_OP2_rems:
+        case IR_OP2_shl:
+        case IR_OP2_shru:
+        case IR_OP2_shrs:
+        case IR_OP2_band:
+        case IR_OP2_bor:
+        case IR_OP2_bxor: return false;
+        case IR_N_OP2: UNREACHABLE();
+    }
+    UNREACHABLE();
+}
+
+__attribute__((const)) static inline bool ir_op2_compare_negate(ir_op2_type_t op2) {
+    switch (op2) {
+        case IR_OP2_sgtu: return IR_OP2_sleu;
+        case IR_OP2_sleu: return IR_OP2_sgtu;
+        case IR_OP2_sltu: return IR_OP2_sgeu;
+        case IR_OP2_sgeu: return IR_OP2_sltu;
+        case IR_OP2_sgts: return IR_OP2_sles;
+        case IR_OP2_sles: return IR_OP2_sgts;
+        case IR_OP2_slts: return IR_OP2_sges;
+        case IR_OP2_sges: return IR_OP2_slts;
+        case IR_OP2_seq: return IR_OP2_sne;
+        case IR_OP2_sne: return IR_OP2_seq;
+        case IR_OP2_add:
+        case IR_OP2_sub:
+        case IR_OP2_mul:
+        case IR_OP2_divu:
+        case IR_OP2_remu:
+        case IR_OP2_divs:
+        case IR_OP2_rems:
+        case IR_OP2_shl:
+        case IR_OP2_shru:
+        case IR_OP2_shrs:
+        case IR_OP2_band:
+        case IR_OP2_bor:
+        case IR_OP2_bxor:
+        case IR_N_OP2: UNREACHABLE();
+    }
+    UNREACHABLE();
+}
+
+// Get the operator to use for commuting (swapping left and right side) operands.
+// Returns `IR_N_OP2` if commuting is not possible.
+__attribute__((const)) static inline bool ir_op2_get_commuted(ir_op2_type_t op2) {
+    switch (op2) {
+        case IR_OP2_sgtu: return IR_OP2_sltu;
+        case IR_OP2_sleu: return IR_OP2_sgeu;
+        case IR_OP2_sltu: return IR_OP2_sgtu;
+        case IR_OP2_sgeu: return IR_OP2_sleu;
+        case IR_OP2_sgts: return IR_OP2_slts;
+        case IR_OP2_sles: return IR_OP2_sges;
+        case IR_OP2_slts: return IR_OP2_sgts;
+        case IR_OP2_sges: return IR_OP2_sles;
+        case IR_OP2_band:
+        case IR_OP2_bor:
+        case IR_OP2_bxor:
+        case IR_OP2_seq:
+        case IR_OP2_sne:
+        case IR_OP2_add:
+        case IR_OP2_mul: return op2;
+        case IR_OP2_sub:
+        case IR_OP2_divu:
+        case IR_OP2_remu:
+        case IR_OP2_divs:
+        case IR_OP2_rems:
+        case IR_OP2_shl:
+        case IR_OP2_shru:
+        case IR_OP2_shrs: return IR_N_OP2;
+        case IR_N_OP2: UNREACHABLE();
+    }
+    UNREACHABLE();
+}
+
 // Unary IR operators.
 typedef enum __attribute__((packed)) {
 #define IR_OP1_DEF(name) IR_OP1_##name,

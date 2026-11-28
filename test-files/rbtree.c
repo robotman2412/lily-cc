@@ -1,21 +1,22 @@
-#include <stdint.h>
-#include <stddef.h>
-
 #include "rbtree.h"
+
+#include <stddef.h>
+#include <stdint.h>
 
 #define RB_RED   0
 #define RB_BLACK 1
 
-#define rb_get_parent(node) ((rbtree_node_t *)(((node->parent) & ~(uintptr_t)1)))
-#define rb_get_parent_const(node) ((const rbtree_node_t *)(((node->parent) & ~(uintptr_t)1)))
+#define rb_get_parent(node)          ((rbtree_node_t *)(((node->parent) & ~(uintptr_t)1)))
+#define rb_get_parent_const(node)    ((const rbtree_node_t *)(((node->parent) & ~(uintptr_t)1)))
 #define rb_set_parent(node, nparent) ((node->parent) = ((node->parent) & 1) | (uintptr_t)(nparent))
-#define rb_get_color(node) ((node->parent) & (uintptr_t)1 ? RB_BLACK : RB_RED)
-#define rb_set_color(p, color) ((p->parent) = ((uintptr_t)(p->parent) & ~(uintptr_t)1) | ((color) == RB_BLACK))
+#define rb_get_color(node)           ((node->parent) & (uintptr_t)1 ? RB_BLACK : RB_RED)
+#define rb_set_color(p, color)       ((p->parent) = ((uintptr_t)(p->parent) & ~(uintptr_t)1) | ((color) == RB_BLACK))
 
-static inline rbtree_direction_t rbtree_direction(const rbtree_node_t* node) {
+static inline rbtree_direction_t rbtree_direction(rbtree_node_t const *node) {
     return node == rb_get_parent_const(node)->right ? RB_RIGHT : RB_LEFT;
 }
 
+#if 0
 rbtree_node_t* rbtree_minimum(rbtree_node_t* node) {
     if (!node) return nullptr;
     while (node->left != nullptr)
@@ -426,3 +427,4 @@ rbtree_node_t* rbtree_remove(rbtree_t* tree, rbtree_node_t* node) {
 
     return replacement;
 }
+#endif

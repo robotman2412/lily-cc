@@ -237,24 +237,48 @@ static void compute_dominance(ir_func_t *func, size_t nodes_len, dom_node_t *nod
 }
 
 // Insert a combinator function for `var` into the beginning of `code`.
-static void create_combinator(ir_code_t *code, ir_var_t *dest) {
-    ir_insn_t *expr       = lilycc_calloc(1, sizeof(ir_insn_t));
-    expr->type            = IR_INSN_COMBINATOR;
-    expr->code            = code;
-    expr->combinators_len = code->pred.len;
-    expr->combinators     = lilycc_calloc(1, code->pred.len * sizeof(ir_combinator_t));
-    expr->returns         = lilycc_malloc(sizeof(ir_retval_t));
-    expr->returns[0]      = IR_RETVAL_VAR(dest);
-    expr->returns_len     = 1;
-    size_t i              = 0;
+static void update_or_create_combinator(ir_code_t *code, ir_var_t *dest) {
+    ir_insn_t *existing = NULL;
+    dlist_foreach_node(ir_insn_t, insn, &code->insns) {
+        if (insn->type == IR_INSN_COMBINATOR && insn->returns[0].dest_var == dest) {
+            existing = insn;
+            return;
+        }
+    }
+
+    ir_insn_t *expr   = lilycc_calloc(1, sizeof(ir_insn_t));
+    expr->type        = IR_INSN_COMBINATOR;
+    expr->code        = code;
+    expr->combinators = lilycc_calloc(1, code->pred.len * sizeof(ir_combinator_t));
+    expr->returns     = lilycc_malloc(sizeof(ir_retval_t));
+    expr->returns[0]  = IR_RETVAL_VAR(dest);
+    expr->returns_len = 1;
+
+    expr->combinators_len = 0;
     set_foreach(ir_code_t, pred, &code->pred) {
-        expr->combinators[i++] = (ir_combinator_t){
+        expr->combinators[expr->combinators_len++] = (ir_combinator_t){
             .bind = IR_OPERAND_UNDEF(dest->prim_type),
             .pred = pred,
         };
     }
+
+    if (existing) {
+        for (size_t i = 0; i < expr->combinators_len; i++) {
+            for (size_t x = 0; x < existing->combinators_len; x++) {
+                if (existing->combinators[x].pred == expr->combinators[i].pred) {
+                    ir_insn_set_operand(expr, i, existing->combinators[x].bind);
+                    break;
+                }
+            }
+        }
+    }
+
     set_add(&dest->assigned_at, expr);
     dlist_prepend(&code->insns, &expr->node);
+
+    if (existing) {
+        ir_insn_delete(existing);
+    }
 }
 
 // Search successor nodes depth-first looking for variable usage.
@@ -290,7 +314,6 @@ static void insert_combinators(ir_func_t *func, ir_var_t *var, size_t nodes_len,
     }
     set_foreach(ir_insn_t, expr, &var->assigned_at) {
         // The search starts at each definition so that anything before won't be marked as using it.
-        // Even though it can be assigned both by memory insns and exprs, this is okay to do.
         nodes[expr->code->dfs_index].uses_var = true;
         var_usage_dfs(expr->code, nodes);
     }
@@ -300,7 +323,6 @@ static void insert_combinators(ir_func_t *func, ir_var_t *var, size_t nodes_len,
         code->visited = false;
     }
     set_foreach(ir_insn_t, expr, &var->assigned_at) {
-        // Same thing; could actually be a mem insn but this works for that too.
         set_addall(&frontier, &nodes[expr->code->dfs_index].frontier);
     }
 
@@ -313,9 +335,11 @@ static void insert_combinators(ir_func_t *func, ir_var_t *var, size_t nodes_len,
             if (code->visited || !nodes[index].uses_var) {
                 continue;
             }
+            changed       = true;
             code->visited = true;
-            create_combinator(code, var);
+            update_or_create_combinator(code, var);
             set_addall(&frontier, &nodes[index].frontier);
+            break;
         }
     }
 
@@ -324,23 +348,15 @@ static void insert_combinators(ir_func_t *func, ir_var_t *var, size_t nodes_len,
 
 // Replace variables in an instruction unless it is a phi instruction.
 static void replace_insn_var(ir_insn_t *insn, ir_var_t *from, ir_var_t *to) {
-    if (insn->type == IR_INSN_COMBINATOR) {
-        for (size_t i = 0; i < insn->operands_len; i++) {
-            if (insn->combinators[i].bind.type == IR_OPERAND_TYPE_VAR && insn->combinators[i].bind.var == from) {
-                insn->combinators[i].bind.var = to;
+    for (size_t i = 0; i < insn->operands_len; i++) {
+        ir_operand_t *operand = (insn->type == IR_INSN_COMBINATOR) ? &insn->combinators[i].bind : &insn->operands[i];
+        if (operand->type == IR_OPERAND_TYPE_VAR && operand->var == from) {
+            operand->var = to;
+            set_add(&to->used_at, insn);
+        } else if (operand->type == IR_OPERAND_TYPE_MEM) {
+            if (operand->mem.base_type == IR_MEMBASE_VAR && operand->mem.base_var == from) {
+                operand->mem.base_var = to;
                 set_add(&to->used_at, insn);
-            }
-        }
-    } else {
-        for (size_t i = 0; i < insn->operands_len; i++) {
-            if (insn->operands[i].type == IR_OPERAND_TYPE_VAR && insn->operands[i].var == from) {
-                insn->operands[i].var = to;
-                set_add(&to->used_at, insn);
-            } else if (insn->operands[i].type == IR_OPERAND_TYPE_MEM) {
-                if (insn->operands[i].mem.base_type == IR_MEMBASE_VAR && insn->operands[i].mem.base_var == from) {
-                    insn->operands[i].mem.base_var = to;
-                    set_add(&to->used_at, insn);
-                }
             }
         }
     }

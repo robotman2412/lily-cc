@@ -73,6 +73,13 @@ struct set_get {
 
 // Iterate over all entries in the set.
 #define set_foreach(type, varname, set)                                                                                \
+    for (type *_set_foreach_entry_ = (void *)set_next(set, NULL),                                                      \
+              *varname             = _set_foreach_entry_ ? ((set_ent_t *)_set_foreach_entry_)->value : NULL;           \
+         _set_foreach_entry_;                                                                                          \
+         _set_foreach_entry_ = (void *)set_next(set, (void *)_set_foreach_entry_),                                     \
+              varname        = _set_foreach_entry_ ? ((set_ent_t *)_set_foreach_entry_)->value : NULL)
+
+#define set_foreach0(type, varname, set)                                                                               \
     for (set_ent_t const *ent = set_next(set, NULL); ent; ent = set_next(set, ent))                                    \
         for (type *varname = ent->value; varname; varname = NULL)
 

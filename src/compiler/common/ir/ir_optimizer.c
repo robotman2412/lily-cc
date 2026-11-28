@@ -640,8 +640,32 @@ static inline bool const_prop_expr1(ir_insn_t *expr) {
 #define p_operand_var (pred->operands[0].var)
 #define return_var    (expr->returns[0].dest_var)
 
+    if (operand.type == IR_OPERAND_TYPE_CONST) {
+        // Calculate unary expression at compile time.
+        ir_const_t iconst;
+        if (expr->op1 == IR_OP1_mov) {
+            iconst = operand.iconst;
+        } else if (expr->op1 == IR_OP1_bitcast) {
+            iconst = ir_trim_const(operand.iconst, false);
+            if (expr->returns[0].type == IR_RETVAL_TYPE_VAR) {
+                iconst.prim_type = return_var->prim_type;
+            }
+        } else if (expr->op1 == IR_OP1_zeroext) {
+            iconst = ir_cast(return_var->prim_type, operand.iconst, false);
+        } else if (expr->op1 == IR_OP1_signext) {
+            iconst = ir_cast(return_var->prim_type, operand.iconst, true);
+        } else {
+            iconst = ir_calc1(expr->op1, operand.iconst);
+        }
+        ir_var_replace(return_var, IR_OPERAND_CONST(iconst));
+        ir_var_delete(return_var);
+        return true;
+    } else if (operand.type != IR_OPERAND_TYPE_VAR) {
+        return false;
+    }
+
     ir_insn_t *pred = NULL;
-    if (operand.type == IR_OPERAND_TYPE_VAR && operand_var->assigned_at.len == 1) {
+    if (operand_var->assigned_at.len == 1) {
         pred = set_next(&operand_var->assigned_at, NULL)->value;
     }
 
@@ -673,29 +697,8 @@ static inline bool const_prop_expr1(ir_insn_t *expr) {
         ir_var_delete(return_var);
         return true;
 
-    } else if (operand.type == IR_OPERAND_TYPE_CONST) {
-        // Calculate unary expression at compile time.
-        ir_const_t iconst;
-        if (expr->op1 == IR_OP1_mov) {
-            iconst = operand.iconst;
-        } else if (expr->op1 == IR_OP1_bitcast) {
-            iconst = ir_trim_const(operand.iconst, false);
-            if (expr->returns[0].type == IR_RETVAL_TYPE_VAR) {
-                iconst.prim_type = return_var->prim_type;
-            }
-        } else if (expr->op1 == IR_OP1_zeroext) {
-            iconst = ir_cast(return_var->prim_type, operand.iconst, false);
-        } else if (expr->op1 == IR_OP1_signext) {
-            iconst = ir_cast(return_var->prim_type, operand.iconst, true);
-        } else {
-            iconst = ir_calc1(expr->op1, operand.iconst);
-        }
-        ir_var_replace(return_var, IR_OPERAND_CONST(iconst));
-        ir_var_delete(return_var);
-        return true;
-
     } else if (
-        operand.type == IR_OPERAND_TYPE_VAR && return_var->prim_type == operand_var->prim_type
+        return_var->prim_type == operand_var->prim_type
         && (expr->op1 == IR_OP1_bitcast || expr->op1 == IR_OP1_zeroext || expr->op1 == IR_OP1_signext
             || expr->op1 == IR_OP1_mov
             // Second clause checks for casting bool to bool again.

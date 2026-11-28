@@ -244,7 +244,7 @@ __attribute__((const)) static inline bool ir_op2_compare_negate(ir_op2_type_t op
 
 // Get the operator to use for commuting (swapping left and right side) operands.
 // Returns `IR_N_OP2` if commuting is not possible.
-__attribute__((const)) static inline bool ir_op2_get_commuted(ir_op2_type_t op2) {
+__attribute__((const)) static inline ir_op2_type_t ir_op2_get_commuted(ir_op2_type_t op2) {
     switch (op2) {
         case IR_OP2_sgtu: return IR_OP2_sltu;
         case IR_OP2_sleu: return IR_OP2_sgeu;

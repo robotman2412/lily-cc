@@ -44,6 +44,7 @@ test_components = {
             'arith128/mul128',
             'compiler/srcfile_ram',
             'ir/ast',
+            'ir/parser',
             'ir/tokenize',
             'ir/deserialize',
             'ir/append',

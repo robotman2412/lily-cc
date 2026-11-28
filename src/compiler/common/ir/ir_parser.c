@@ -1,483 +1,516 @@
-
-// SPDX-FileCopyrightText: 2024-2025 Julian Scheffers <julian@scheffers.net>
+// SPDX-FileCopyrightText: 2026 Julian Scheffers <julian@scheffers.net>
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
 #include "ir_parser.h"
 
-#include "arrays.h"
-#include "compiler.h"
-#include "ir_tokenizer.h"
-#include "ir_types.h"
-#include "lilycc_malloc.h"
-#include "tokenizer.h"
+// Function headers are also recovery boundaries, so a broken function cannot
+// consume the next one when parsing a stream of function definitions.
+static bool is_function(token_t tkn) {
+    return tkn.type == TOKENTYPE_KEYWORD && (tkn.subtype == IR_KEYW_function || tkn.subtype == IR_KEYW_ssa_function);
+}
 
-#include <stdlib.h>
+static bool is_line_end(token_t tkn) {
+    return tkn.type == TOKENTYPE_EOL || tkn.type == TOKENTYPE_EOF;
+}
 
+static bool is_other(token_t tkn, ir_tokentype_t type) {
+    return tkn.type == TOKENTYPE_OTHER && tkn.subtype == (int)type;
+}
 
+static bool is_prim(token_t tkn) {
+    return tkn.type == TOKENTYPE_KEYWORD && tkn.subtype >= IR_KEYW_i8 && tkn.subtype <= IR_KEYW_f64;
+}
 
-// Helper function that skips past any EOL tokens.
-static void ir_skip_eol(tokenizer_t *from) {
+static void skip_eol(tokenizer_t *from) {
     while (tkn_peek(from).type == TOKENTYPE_EOL) {
         tkn_delete(tkn_next(from));
     }
 }
 
-// Helper function that eats tokens until EOL or EOF.
-static void ir_eat_eol(tokenizer_t *from) {
-    while (1) {
-        token_t tkn = tkn_next(from);
-        tkn_delete(tkn);
-        if (tkn.type == TOKENTYPE_EOF || tkn.type == TOKENTYPE_EOL) {
-            return;
-        }
+static void until_eol(tokenizer_t *from) {
+    while (!is_line_end(tkn_peek(from)) && !is_function(tkn_peek(from))) {
+        tkn_delete(tkn_next(from));
     }
 }
 
-// Helper function that eats tokens until EOL, EOF or RPAR.
-static void ir_eat_rpar(tokenizer_t *from) {
-    while (1) {
-        token_t tkn = tkn_next(from);
-        tkn_delete(tkn);
-        if (tkn.type == TOKENTYPE_EOF || tkn.type == TOKENTYPE_EOL
-            || (tkn.type == TOKENTYPE_OTHER && tkn.subtype == IR_TKN_RPAR)) {
-            return;
-        }
-    }
-}
-
-// Helper function that eats tokens until EOL, EOF, COMMA or ASSIGN (but do not eat that token).
-static void ir_until_list_next(tokenizer_t *from) {
-    while (1) {
-        token_t tkn = tkn_peek(from);
-        if (tkn.type == TOKENTYPE_EOF || tkn.type == TOKENTYPE_EOL
-            || (tkn.type == TOKENTYPE_OTHER && (tkn.subtype == IR_TKN_COMMA || tkn.subtype == IR_TKN_ASSIGN))) {
-            return;
-        }
-        tkn_next(from);
-        tkn_delete(tkn);
-    }
-}
-
-// Helper function that expects EOL or EOF.
-static bool ir_expect_eol(tokenizer_t *from) {
-    bool    ok  = true;
-    token_t tkn = tkn_next(from);
-    if (tkn.type != TOKENTYPE_EOF && tkn.type != TOKENTYPE_EOL) {
-        cctx_diagnostic(from->cctx, tkn.pos, DIAG_ERR, "Expected end-of-line");
-        ir_eat_eol(from);
-        ok = false;
-    }
-    tkn_delete(tkn);
-    return ok;
-}
-
-// Helper function that expects COMMA.
-static bool ir_expect_comma(tokenizer_t *from) {
-    bool    ok  = true;
-    token_t tkn = tkn_next(from);
-    if (tkn.type != TOKENTYPE_OTHER || tkn.subtype != IR_TKN_COMMA) {
-        cctx_diagnostic(from->cctx, tkn.pos, DIAG_ERR, "Expected )");
-        ir_eat_rpar(from);
-        ok = false;
-    }
-    tkn_delete(tkn);
-    return ok;
-}
-
-
-
-// Parse a memory operand.
-token_t ir_parse_memoperand(tokenizer_t *from) {
-    token_t const lpar = tkn_next(from);
-    if (lpar.type != TOKENTYPE_OTHER || lpar.subtype != IR_TKN_LPAR) {
-        cctx_diagnostic(from->cctx, lpar.pos, DIAG_ERR, "Expected (");
-        return ast_from_va(IR_AST_GARBAGE, 1, lpar);
-    }
-
-    bool          has_type = false;
-    token_t const type     = tkn_peek(from);
-    if (type.type == TOKENTYPE_KEYWORD && type.subtype >= IR_KEYW_i8 && type.subtype <= IR_KEYW_f64) {
-        tkn_next(from);
-        has_type = true;
-    }
-
-    token_t       res;
-    token_t const base = tkn_next(from);
-    if (base.type == TOKENTYPE_ICONST) {
-        res = ast_from_va(IR_AST_MEMOPERAND, 1, base);
-    } else if (base.type == TOKENTYPE_IDENT && (base.subtype == IR_IDENT_LOCAL || base.subtype == IR_IDENT_GLOBAL)) {
-        token_t const peek = tkn_peek(from);
-        if (peek.type == TOKENTYPE_OTHER && peek.subtype == IR_TKN_RPAR) {
-            res = ast_from_va(IR_AST_MEMOPERAND, 1, base);
-        } else if (peek.type == TOKENTYPE_OTHER && (peek.subtype == IR_TKN_ADD || peek.subtype == IR_TKN_SUB)) {
-            tkn_next(from);
-            token_t off = tkn_next(from);
-            if (off.type != TOKENTYPE_ICONST) {
-                cctx_diagnostic(from->cctx, off.pos, DIAG_ERR, "Expected number");
-                res = ast_from_va(IR_AST_GARBAGE, 3, off, peek, base);
-            } else {
-                res = ast_from_va(IR_AST_MEMOPERAND, 3, off, peek, base);
-            }
-        } else {
-            res = ast_from_va(IR_AST_GARBAGE, 1, base);
-        }
-    } else {
-        cctx_diagnostic(from->cctx, base.pos, DIAG_ERR, "Expected %%ident, <ident> or number");
-        res = ast_from_va(IR_AST_GARBAGE, 1, base);
-    }
-
-    token_t rpar = tkn_next(from);
-    if (rpar.type != TOKENTYPE_OTHER || rpar.subtype != IR_TKN_RPAR) {
-        cctx_diagnostic(from->cctx, rpar.pos, DIAG_ERR, "Expected )");
-    }
-
-    if (has_type) {
-        array_len_insert_strong(&res.params, sizeof(token_t), &res.params_len, &type, 0);
-    }
-
-    return tkn_with_pos(res, pos_including(lpar.pos, rpar.pos));
-}
-
-// Parse an instruction.
-token_t ir_parse_insn(tokenizer_t *from) {
-    pos_t pos0, pos1;
-    bool  garbage = false;
-
+static bool expect_eol(tokenizer_t *from) {
     token_t peek = tkn_peek(from);
-    pos0         = peek.pos;
-    token_t returns;
-    if (peek.type != TOKENTYPE_KEYWORD) {
-        returns        = ir_parse_ret_list(from);
-        token_t assign = tkn_next(from);
-        if (assign.type != TOKENTYPE_OTHER || assign.subtype != IR_TKN_ASSIGN) {
-            cctx_diagnostic(from->cctx, assign.pos, DIAG_ERR, "Expected =");
-            garbage = true;
+    if (is_line_end(peek)) {
+        if (peek.type == TOKENTYPE_EOL) {
+            tkn_delete(tkn_next(from));
         }
-        if (returns.subtype == IR_AST_GARBAGE) {
-            garbage = true;
-        }
-    } else {
-        returns = ast_from_va(IR_AST_LIST, 0);
+        return true;
     }
+    cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected end-of-line");
+    until_eol(from);
+    return false;
+}
 
-    token_t insn = tkn_next(from);
-    if (insn.type == TOKENTYPE_IDENT && insn.subtype == IR_IDENT_BARE) {
-        cctx_diagnostic(from->cctx, insn.pos, DIAG_ERR, "Unrecognised instruction");
-        garbage = true;
-    } else if (insn.type != TOKENTYPE_KEYWORD) {
-        cctx_diagnostic(from->cctx, insn.pos, DIAG_ERR, "Expected instruction mnemonic");
-        garbage = true;
+static bool expect_other(tokenizer_t *from, ir_tokentype_t type, char const *description) {
+    token_t peek = tkn_peek(from);
+    if (!is_other(peek, type)) {
+        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected %s", description);
+        return false;
+    }
+    tkn_delete(tkn_next(from));
+    return true;
+}
+
+static bool expect_keyword(tokenizer_t *from, ir_keyw_t type) {
+    token_t peek = tkn_peek(from);
+    if (peek.type != TOKENTYPE_KEYWORD || peek.subtype != (int)type) {
+        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected `%s`", ir_keywords[type]);
+        return false;
+    }
+    tkn_delete(tkn_next(from));
+    return true;
+}
+
+static ir_ast_ident_t *parse_ident(tokenizer_t *from, ir_identtype_t kind) {
+    token_t tkn = tkn_peek(from);
+    if (tkn.type != TOKENTYPE_IDENT || tkn.subtype != (int)kind) {
+        cctx_diagnostic(
+            from->cctx,
+            tkn.pos,
+            DIAG_ERR,
+            "Expected %s identifier",
+            kind == IR_IDENT_GLOBAL ? "global" : "local"
+        );
+        return NULL;
+    }
+    tkn                 = tkn_next(from);
+    ir_ast_ident_t *res = ir_ast_ident_create(tkn.pos, tkn.strval, kind);
+    tkn.strval          = NULL;
+    tkn_delete(tkn);
+    return res;
+}
+
+static ir_ast_constant_t *parse_constant(tokenizer_t *from) {
+    token_t tkn = tkn_peek(from);
+    if (tkn.type != TOKENTYPE_ICONST) {
+        cctx_diagnostic(from->cctx, tkn.pos, DIAG_ERR, "Expected number");
+        return NULL;
+    }
+    tkn                    = tkn_next(from);
+    ir_ast_constant_t *res = ir_ast_constant_create(
+        tkn.pos,
+        (ir_const_t){
+            .prim_type = tkn.subtype,
+            .constl    = tkn.ival,
+            .consth    = tkn.ivalh,
+        }
+    );
+    tkn_delete(tkn);
+    return res;
+}
+
+// Resolve the same names used when serializing CPU registers.
+static bool parse_regno(tokenizer_t *from, backend_profile_t const *profile_opt, size_t *value) {
+    token_t tkn = tkn_next(from);
+    if (!profile_opt || !profile_opt->gpr_names) {
+        cctx_diagnostic(
+            from->cctx,
+            tkn.pos,
+            DIAG_ERR,
+            "CPU register requires a backend profile with register definitions"
+        );
     } else {
-        switch (insn.subtype) {
-            default:
-                garbage = true;
-                cctx_diagnostic(from->cctx, insn.pos, DIAG_ERR, "Unrecognised instruction");
-                break;
-            case IR_KEYW_comb:
-#define IR_OP2_DEF(x) case IR_KEYW_##x:
-#include "defs/ir_op2.inc"
+        for (size_t regno = 0; regno < profile_opt->gpr_count; regno++) {
+            char const *name = profile_opt->gpr_names[regno];
+            if (name && !strcmp(name, tkn.strval)) {
+                *value = regno;
+                tkn_delete(tkn);
+                return true;
+            }
+        }
+        cctx_diagnostic(from->cctx, tkn.pos, DIAG_ERR, "Unknown CPU register $%s", tkn.strval);
+    }
+    tkn_delete(tkn);
+    return false;
+}
+
+static ir_ast_struct_t *parse_struct(tokenizer_t *from) {
+    pos_t pos = tkn_peek(from).pos;
+    if (!expect_keyword(from, IR_KEYW_struct)) {
+        return NULL;
+    }
+    ir_ast_ident_t *frame = parse_ident(from, IR_IDENT_LOCAL);
+    if (!frame) {
+        return NULL;
+    }
+    return ir_ast_struct_create(pos_including(pos, frame->pos), frame);
+}
+
+ir_ast_memoperand_t *ir_parse_memoperand(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    (void)profile_opt;
+    pos_t start = tkn_peek(from).pos;
+    if (!expect_other(from, IR_TKN_LPAR, "(")) {
+        return NULL;
+    }
+    ir_prim_t type     = IR_N_PRIM;
+    pos_t     type_pos = {0}, oper_pos = {0};
+    if (is_prim(tkn_peek(from))) {
+        token_t tkn = tkn_next(from);
+        type        = tkn.subtype - IR_KEYW_i8 + IR_PRIM_i8;
+        type_pos    = tkn.pos;
+        tkn_delete(tkn);
+    }
+    ir_ast_ident_t    *base     = NULL;
+    ir_ast_constant_t *offset   = NULL;
+    bool               subtract = false;
+    token_t            peek     = tkn_peek(from);
+    if (peek.type == TOKENTYPE_ICONST) {
+        offset = parse_constant(from);
+    } else if (peek.type == TOKENTYPE_IDENT && (peek.subtype == IR_IDENT_LOCAL || peek.subtype == IR_IDENT_GLOBAL)) {
+        base = parse_ident(from, peek.subtype);
+        peek = tkn_peek(from);
+        if (is_other(peek, IR_TKN_ADD) || is_other(peek, IR_TKN_SUB)) {
+            subtract = is_other(peek, IR_TKN_SUB);
+            oper_pos = peek.pos;
+            tkn_delete(tkn_next(from));
+            offset = parse_constant(from);
+            if (!offset) {
+                goto fail;
+            }
+        }
+    } else {
+        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected %%ident, <ident> or number");
+        goto fail;
+    }
+    pos_t end = tkn_peek(from).pos;
+    if (!expect_other(from, IR_TKN_RPAR, ")")) {
+        goto fail;
+    }
+    return ir_ast_memoperand_create(pos_including(start, end), type, type_pos, base, offset, subtract, oper_pos);
+fail:
+    ir_ast_ident_delete(base);
+    ir_ast_constant_delete(offset);
+    return NULL;
+}
+
+ir_ast_operand_t *ir_parse_operand(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    token_t peek = tkn_peek(from);
+    if (peek.type == TOKENTYPE_IDENT && peek.subtype == IR_IDENT_LOCAL) {
+        return ir_ast_operand_create_ident(parse_ident(from, IR_IDENT_LOCAL));
+    } else if (peek.type == TOKENTYPE_IDENT && peek.subtype == IR_IDENT_REG) {
+        size_t regno;
+        return parse_regno(from, profile_opt, &regno) ? ir_ast_operand_create_regno(peek.pos, regno) : NULL;
+    } else if (peek.type == TOKENTYPE_ICONST) {
+        return ir_ast_operand_create_constant(parse_constant(from));
+    } else if (peek.type == TOKENTYPE_KEYWORD && (peek.subtype == IR_KEYW_true || peek.subtype == IR_KEYW_false)) {
+        tkn_delete(tkn_next(from));
+        return ir_ast_operand_create_constant(
+            ir_ast_constant_create(peek.pos, IR_CONST_BOOL(peek.subtype == IR_KEYW_true))
+        );
+    } else if (is_other(peek, IR_TKN_UNDEF)) {
+        tkn_delete(tkn_next(from));
+        return ir_ast_operand_create_undef(peek.pos, peek.ival);
+    } else if (peek.type == TOKENTYPE_KEYWORD && peek.subtype == IR_KEYW_struct) {
+        ir_ast_struct_t *value = parse_struct(from);
+        return value ? ir_ast_operand_create_struct(value) : NULL;
+    } else if (is_other(peek, IR_TKN_LPAR)) {
+        ir_ast_memoperand_t *mem = ir_parse_memoperand(from, profile_opt);
+        return mem ? ir_ast_operand_create_mem(mem) : NULL;
+    }
+    cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected an operand");
+    return NULL;
+}
+
+ir_ast_retval_t *ir_parse_retval(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    token_t peek = tkn_peek(from);
+    if (peek.type == TOKENTYPE_IDENT && peek.subtype == IR_IDENT_LOCAL) {
+        return ir_ast_retval_create_ident(parse_ident(from, IR_IDENT_LOCAL));
+    } else if (peek.type == TOKENTYPE_IDENT && peek.subtype == IR_IDENT_REG) {
+        size_t regno;
+        return parse_regno(from, profile_opt, &regno) ? ir_ast_retval_create_regno(peek.pos, regno) : NULL;
+    } else if (peek.type == TOKENTYPE_KEYWORD && peek.subtype == IR_KEYW_struct) {
+        ir_ast_struct_t *value = parse_struct(from);
+        return value ? ir_ast_retval_create_struct(value) : NULL;
+    }
+    cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected a variable, register or struct destination");
+    return NULL;
+}
+
+ir_ast_bind_t *ir_parse_bind(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    ir_ast_ident_t *pred = parse_ident(from, IR_IDENT_LOCAL);
+    if (!pred) {
+        return NULL;
+    }
+    ir_ast_operand_t *value = ir_parse_operand(from, profile_opt);
+    if (!value) {
+        ir_ast_ident_delete(pred);
+        return NULL;
+    }
+    if (value->tag != IR_AST_TAG_OPERAND_IDENT && value->tag != IR_AST_TAG_OPERAND_CONSTANT
+        && value->tag != IR_AST_TAG_OPERAND_UNDEF) {
+        cctx_diagnostic(from->cctx, value->pos, DIAG_ERR, "Expected a variable or constant binding");
+        ir_ast_ident_delete(pred);
+        ir_ast_operand_delete(value);
+        return NULL;
+    }
+    return ir_ast_bind_create(pos_including(pred->pos, value->pos), pred, value);
+}
+
+// Lists own every successfully parsed item, including on an error path.
+#define PARSE_LIST(func, type, item_parser)                                                                            \
+    ir_ast_##type##_list_t *ir_parse_##func(tokenizer_t *from, backend_profile_t const *profile_opt) {                 \
+        vec_ir_ast_##type##_t items = VEC_INIT;                                                                        \
+        pos_t                 start = tkn_peek(from).pos, end = start;                                                 \
+        if (is_line_end(tkn_peek(from)) || is_function(tkn_peek(from)) || is_other(tkn_peek(from), IR_TKN_ASSIGN)) {   \
+            return ir_ast_##type##_list_create(start, items);                                                          \
+        }                                                                                                              \
+        while (true) {                                                                                                 \
+            ir_ast_##type##_t *item = item_parser(from, profile_opt);                                                  \
+            if (!item) {                                                                                               \
+                break;                                                                                                 \
+            }                                                                                                          \
+            vec_push(&items, item);                                                                                    \
+            end          = item->pos;                                                                                  \
+            token_t peek = tkn_peek(from);                                                                             \
+            if (is_line_end(peek) || is_function(peek) || is_other(peek, IR_TKN_ASSIGN)) {                             \
+                return ir_ast_##type##_list_create(pos_including(start, end), items);                                  \
+            }                                                                                                          \
+            if (!expect_other(from, IR_TKN_COMMA, ",")) {                                                              \
+                break;                                                                                                 \
+            }                                                                                                          \
+        }                                                                                                              \
+        vec_foreach_val(&items, ir_ast_##type##_delete);                                                               \
+        vec_clear(&items);                                                                                             \
+        return NULL;                                                                                                   \
+    }
+PARSE_LIST(ret_list, retval, ir_parse_retval)
+PARSE_LIST(operand_list, operand, ir_parse_operand)
+PARSE_LIST(bind_list, bind, ir_parse_bind)
+#undef PARSE_LIST
+
+static bool is_mnemonic(token_t tkn) {
+    if (tkn.type != TOKENTYPE_KEYWORD) {
+        return false;
+    }
+    switch (tkn.subtype) {
 #define IR_OP1_DEF(x) case IR_KEYW_##x:
 #include "defs/ir_op1.inc"
-            case IR_KEYW_jump:
-            case IR_KEYW_branch:
-            case IR_KEYW_load:
-            case IR_KEYW_store:
-            case IR_KEYW_lea:
-            case IR_KEYW_call:
-            case IR_KEYW_return:
-            case IR_KEYW_memcpy:
-            case IR_KEYW_memset:
-            case IR_KEYW_clobber:
-            case IR_KEYW_alloca:
-            case IR_KEYW_callframe_enter:
-            case IR_KEYW_callframe_exit:
-            case IR_KEYW_mark_used:
-            case IR_KEYW_epilogue: break; // Valid instruction mnemonic.
-        }
-    }
-    pos1 = insn.pos;
-
-    peek = tkn_peek(from);
-    token_t params;
-    if (peek.type != TOKENTYPE_EOL && peek.type != TOKENTYPE_EOF) {
-        if (insn.subtype == IR_KEYW_comb) {
-            params = ir_parse_bind_list(from);
-        } else {
-            params = ir_parse_operand_list(from);
-        }
-        if (params.subtype == IR_AST_GARBAGE) {
-            garbage = true;
-        }
-        pos1 = params.pos;
-    } else {
-        params = ast_from_va(IR_AST_LIST, 0);
-    }
-
-    return tkn_with_pos(
-        ast_from_va(garbage ? IR_AST_GARBAGE : IR_AST_INSN, 3, returns, insn, params),
-        pos_including(pos0, pos1)
-    );
-}
-
-// Parse a variable definition.
-token_t ir_parse_var(tokenizer_t *from) {
-    token_t const keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_var) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `var`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
-    }
-    tkn_delete(keyw);
-    token_t ident = tkn_next(from);
-    if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected %%identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, ident);
-    }
-    token_t type = tkn_next(from);
-    if (type.type != TOKENTYPE_KEYWORD || type.subtype < IR_KEYW_i8 || type.subtype > IR_KEYW_f64) {
-        cctx_diagnostic(from->cctx, type.pos, DIAG_ERR, "Expected type");
-        return ast_from_va(IR_AST_GARBAGE, 2, ident, type);
-    }
-    return ast_from_va(IR_AST_VAR, 2, ident, type);
-}
-
-// Parse a code block definition.
-token_t ir_parse_code(tokenizer_t *from) {
-    token_t const keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_code) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `code`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
-    }
-    tkn_delete(keyw);
-    token_t ident = tkn_next(from);
-    if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected %%identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, ident);
-    }
-    return ast_from_va(IR_AST_CODE, 1, ident);
-}
-
-// Parse an argument definition.
-token_t ir_parse_arg(tokenizer_t *from) {
-    token_t keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_arg) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `arg`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
-    }
-    tkn_delete(keyw);
-    token_t ident_struct = tkn_next(from);
-    if (ident_struct.type == TOKENTYPE_KEYWORD && ident_struct.subtype == IR_KEYW_struct) {
-        token_t ident = tkn_next(from);
-        if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_LOCAL) {
-            cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected %%identifier");
-            return ast_from_va(IR_AST_GARBAGE, 2, ident_struct, ident);
-        }
-        return ast_from_va(IR_AST_STRUCT, 1, ident);
-
-    } else {
-        if (ident_struct.type != TOKENTYPE_IDENT || ident_struct.subtype != IR_IDENT_LOCAL) {
-            cctx_diagnostic(from->cctx, ident_struct.pos, DIAG_ERR, "Expected `struct` or integer constant");
-            return ast_from_va(IR_AST_GARBAGE, 1, ident_struct);
-        }
-        return ast_from_va(IR_AST_ARG, 1, ident_struct);
-    }
-}
-
-// Parse an entrypoint definition.
-token_t ir_parse_entry(tokenizer_t *from) {
-    token_t const keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_entry) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `entry`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
-    }
-    tkn_delete(keyw);
-    token_t ident = tkn_next(from);
-    if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected %%identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, ident);
-    }
-    return ast_from_va(IR_AST_ENTRY, 1, ident);
-}
-
-// Parse a stack frame definition.
-token_t ir_parse_frame(tokenizer_t *from) {
-    token_t const keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_frame) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `frame`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
-    }
-    tkn_delete(keyw);
-    token_t ident = tkn_next(from);
-    if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected %%identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, ident);
-    }
-    token_t size = tkn_next(from);
-    if (size.type != TOKENTYPE_ICONST) {
-        cctx_diagnostic(from->cctx, size.pos, DIAG_ERR, "Expected number");
-        return ast_from_va(IR_AST_GARBAGE, 2, ident, size);
-    }
-    token_t align = tkn_next(from);
-    if (align.type != TOKENTYPE_ICONST) {
-        cctx_diagnostic(from->cctx, align.pos, DIAG_ERR, "Expected number");
-        return ast_from_va(IR_AST_GARBAGE, 3, ident, size, align);
-    }
-    return ast_from_va(IR_AST_FRAME, 3, ident, size, align);
-}
-
-// Parse a combinator instruction binding.
-token_t ir_parse_bind(tokenizer_t *from) {
-    token_t peek = tkn_peek(from);
-    if (peek.type != TOKENTYPE_IDENT || peek.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected a local identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, tkn_next(from));
-    }
-    token_t pred = tkn_next(from);
-    token_t bind = ir_parse_operand(from);
-    if (bind.type == TOKENTYPE_AST) {
-        cctx_diagnostic(from->cctx, bind.pos, DIAG_ERR, "Expected a variable or constant binding");
-        return ast_from_va(IR_AST_GARBAGE, 2, pred, bind);
-    }
-    return ast_from_va(IR_AST_BIND, 2, pred, bind);
-}
-
-// Whether a token denotes the end of a list.
-static bool ir_is_list_end_token(token_t tkn) {
-    switch (tkn.type) {
-        case TOKENTYPE_EOL:
-        case TOKENTYPE_EOF: return true;
-        case TOKENTYPE_OTHER: return tkn.subtype == IR_TKN_ASSIGN;
+#define IR_OP2_DEF(x) case IR_KEYW_##x:
+#include "defs/ir_op2.inc"
+        case IR_KEYW_comb:
+        case IR_KEYW_jump:
+        case IR_KEYW_branch:
+        case IR_KEYW_load:
+        case IR_KEYW_store:
+        case IR_KEYW_lea:
+        case IR_KEYW_call:
+        case IR_KEYW_return:
+        case IR_KEYW_memcpy:
+        case IR_KEYW_memset:
+        case IR_KEYW_clobber:
+        case IR_KEYW_alloca:
+        case IR_KEYW_callframe_enter:
+        case IR_KEYW_callframe_exit:
+        case IR_KEYW_mark_used:
+        case IR_KEYW_epilogue: return true;
         default: return false;
     }
 }
 
-// Helper for parsing comma-separated lists.
-static token_t ir_parse_list(tokenizer_t *from, token_t (*item_parser)(tokenizer_t *)) {
-    size_t   arr_len = 1;
-    size_t   arr_cap = 2;
-    token_t *arr     = lilycc_calloc(arr_cap, sizeof(token_t));
-    arr[0]           = item_parser(from);
-    bool garbage     = arr[0].type == TOKENTYPE_AST && arr[0].subtype == IR_AST_GARBAGE;
-
-    while (true) {
-        if (arr[arr_len - 1].type == TOKENTYPE_AST && arr[arr_len - 1].subtype == TOKENTYPE_GARBAGE) {
-            ir_until_list_next(from);
-            garbage = true;
+ir_ast_insn_t *ir_parse_insn(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    token_t                peek  = tkn_peek(from);
+    pos_t                  start = peek.pos;
+    ir_ast_retval_list_t  *returns;
+    ir_ast_operand_list_t *operands = NULL;
+    ir_ast_bind_list_t    *bindings = NULL;
+    if (peek.type != TOKENTYPE_KEYWORD || peek.subtype == IR_KEYW_struct) {
+        returns = ir_parse_ret_list(from, profile_opt);
+        if (!returns) {
+            return NULL;
         }
-        token_t peek = tkn_peek(from);
-        if (ir_is_list_end_token(peek)) {
-            return ast_from(garbage ? IR_AST_GARBAGE : IR_AST_LIST, arr_len, arr);
+        if (!returns->items.len) {
+            cctx_diagnostic(from->cctx, start, DIAG_ERR, "Expected a return destination before =");
+            goto fail;
         }
-        ir_expect_comma(from);
-        token_t next = item_parser(from);
-        array_lencap_insert_strong(&arr, sizeof(token_t), &arr_len, &arr_cap, &next, arr_len);
-    }
-}
-
-// Parse a returns list.
-token_t ir_parse_ret_list(tokenizer_t *from) {
-    return ir_parse_list(from, tkn_next);
-}
-
-// Parse an operands list.
-token_t ir_parse_operand_list(tokenizer_t *from) {
-    return ir_parse_list(from, ir_parse_operand);
-}
-
-// Parse a combinator bindings list.
-token_t ir_parse_bind_list(tokenizer_t *from) {
-    return ir_parse_list(from, ir_parse_bind);
-}
-
-// Parse an IR operand.
-token_t ir_parse_operand(tokenizer_t *from) {
-    token_t const peek = tkn_peek(from);
-    if (
-        (peek.type == TOKENTYPE_IDENT && peek.subtype == IR_IDENT_LOCAL)     // Variable.
-        || peek.type == TOKENTYPE_ICONST                                     // Numeric constant.
-        || (peek.type == TOKENTYPE_KEYWORD && peek.subtype == IR_KEYW_true)  // True constant.
-        || (peek.type == TOKENTYPE_KEYWORD && peek.subtype == IR_KEYW_false) // False constant.
-        || (peek.type == TOKENTYPE_OTHER && peek.subtype == IR_TKN_UNDEF)    // Undefined operand.
-    ) {
-        return tkn_next(from);
-
-    } else if (peek.type == TOKENTYPE_KEYWORD && peek.subtype == IR_KEYW_struct) {
-        tkn_delete(tkn_next(from));
-        token_t tmp = tkn_next(from);
-        if (tmp.type != TOKENTYPE_IDENT || tmp.subtype != IR_IDENT_LOCAL) {
-            cctx_diagnostic(from->cctx, tmp.pos, DIAG_ERR, "Expected a local identifier");
-            return ast_from_va(IR_AST_GARBAGE, 1, tmp);
+        if (!expect_other(from, IR_TKN_ASSIGN, "=")) {
+            goto fail;
         }
-        return ast_from_va(IR_AST_STRUCTOPERAND, 1, tmp);
-
-    } else if (peek.type == TOKENTYPE_OTHER && peek.subtype == IR_TKN_LPAR) {
-        // Memory operand.
-        return ir_parse_memoperand(from);
-
     } else {
-        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected an operand");
-        return ast_from_va(IR_AST_GARBAGE, 1, tkn_next(from));
+        returns = ir_ast_retval_list_create(start, (vec_ir_ast_retval_t)VEC_INIT);
     }
+    peek = tkn_peek(from);
+    if (!is_mnemonic(peek)) {
+        cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected instruction mnemonic");
+        goto fail;
+    }
+    tkn_delete(tkn_next(from));
+    pos_t end = peek.pos;
+    if (peek.subtype == IR_KEYW_comb) {
+        bindings = ir_parse_bind_list(from, profile_opt);
+        if (!bindings) {
+            goto fail;
+        }
+        if (bindings->items.len) {
+            end = bindings->pos;
+        }
+    } else {
+        operands = ir_parse_operand_list(from, profile_opt);
+        if (!operands) {
+            goto fail;
+        }
+        if (operands->items.len) {
+            end = operands->pos;
+        }
+    }
+    return ir_ast_insn_create(pos_including(start, end), returns, peek.subtype, peek.pos, operands, bindings);
+fail:
+    ir_ast_retval_list_delete(returns);
+    ir_ast_operand_list_delete(operands);
+    ir_ast_bind_list_delete(bindings);
+    return NULL;
 }
 
-// Parse an IR statement.
-token_t ir_parse_stmt(tokenizer_t *from) {
-    ir_skip_eol(from);
-    token_t peek = tkn_peek(from);
-    token_t res;
+ir_ast_var_t *ir_parse_var(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    (void)profile_opt;
+    pos_t start = tkn_peek(from).pos;
+    if (!expect_keyword(from, IR_KEYW_var)) {
+        return NULL;
+    }
+    ir_ast_ident_t *name = parse_ident(from, IR_IDENT_LOCAL);
+    if (!name) {
+        return NULL;
+    }
+    token_t type = tkn_peek(from);
+    if (!is_prim(type)) {
+        cctx_diagnostic(from->cctx, type.pos, DIAG_ERR, "Expected type");
+        ir_ast_ident_delete(name);
+        return NULL;
+    }
+    tkn_delete(tkn_next(from));
+    return ir_ast_var_create(pos_including(start, type.pos), name, type.subtype - IR_KEYW_i8 + IR_PRIM_i8, type.pos);
+}
+
+#define PARSE_NAMED(name)                                                                                              \
+    ir_ast_##name##_t *ir_parse_##name(tokenizer_t *from, backend_profile_t const *profile_opt) {                      \
+        (void)profile_opt;                                                                                             \
+        pos_t start = tkn_peek(from).pos;                                                                              \
+        if (!expect_keyword(from, IR_KEYW_##name)) {                                                                   \
+            return NULL;                                                                                               \
+        }                                                                                                              \
+        ir_ast_ident_t *ident = parse_ident(from, IR_IDENT_LOCAL);                                                     \
+        return ident ? ir_ast_##name##_create(pos_including(start, ident->pos), ident) : NULL;                         \
+    }
+PARSE_NAMED(code)
+PARSE_NAMED(entry)
+#undef PARSE_NAMED
+
+ir_ast_arg_t *ir_parse_arg(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    pos_t start = tkn_peek(from).pos;
+    if (!expect_keyword(from, IR_KEYW_arg)) {
+        return NULL;
+    }
+    ir_ast_retval_t *value = ir_parse_retval(from, profile_opt);
+    return value ? ir_ast_arg_create(pos_including(start, value->pos), value) : NULL;
+}
+
+ir_ast_frame_t *ir_parse_frame(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    (void)profile_opt;
+    pos_t start = tkn_peek(from).pos;
+    if (!expect_keyword(from, IR_KEYW_frame)) {
+        return NULL;
+    }
+    ir_ast_ident_t *name = parse_ident(from, IR_IDENT_LOCAL);
+    if (!name) {
+        return NULL;
+    }
+    ir_ast_constant_t *size  = parse_constant(from);
+    ir_ast_constant_t *align = size ? parse_constant(from) : NULL;
+    if (!align) {
+        ir_ast_ident_delete(name);
+        ir_ast_constant_delete(size);
+        return NULL;
+    }
+    return ir_ast_frame_create(pos_including(start, align->pos), name, size, align);
+}
+
+ir_ast_stmt_t *ir_parse_stmt(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    skip_eol(from);
+    token_t        peek = tkn_peek(from);
+    ir_ast_stmt_t *stmt = NULL;
+#define PARSE_STMT(name)                                                                                               \
+    case IR_KEYW_##name: {                                                                                             \
+        ir_ast_##name##_t *value = ir_parse_##name(from, profile_opt);                                                 \
+        if (value) {                                                                                                   \
+            stmt = ir_ast_stmt_create_##name(value);                                                                   \
+        }                                                                                                              \
+        break;                                                                                                         \
+    }
     if (peek.type == TOKENTYPE_KEYWORD) {
         switch (peek.subtype) {
-            case IR_KEYW_var: res = ir_parse_var(from); break;
-            case IR_KEYW_code: res = ir_parse_code(from); break;
-            case IR_KEYW_arg: res = ir_parse_arg(from); break;
-            case IR_KEYW_entry: res = ir_parse_entry(from); break;
-            case IR_KEYW_frame: res = ir_parse_frame(from); break;
-            default: res = ir_parse_insn(from); break;
+            PARSE_STMT(var)
+            PARSE_STMT(code)
+            PARSE_STMT(arg)
+            PARSE_STMT(entry)
+            PARSE_STMT(frame)
+            default: break;
         }
-    } else {
-        res = ir_parse_insn(from);
     }
-    ir_expect_eol(from);
-    return res;
+#undef PARSE_STMT
+    bool declaration = peek.type == TOKENTYPE_KEYWORD
+                       && (peek.subtype == IR_KEYW_var || peek.subtype == IR_KEYW_code || peek.subtype == IR_KEYW_arg
+                           || peek.subtype == IR_KEYW_entry || peek.subtype == IR_KEYW_frame);
+    if (!declaration) {
+        ir_ast_insn_t *insn = ir_parse_insn(from, profile_opt);
+        if (insn) {
+            stmt = ir_ast_stmt_create_insn(insn);
+        }
+    }
+    if (!stmt) {
+        until_eol(from);
+    } else if (!expect_eol(from)) {
+        ir_ast_stmt_delete(stmt);
+        stmt = NULL;
+    }
+    return stmt;
 }
 
-// Parse an IR function.
-token_t ir_parse_func(tokenizer_t *from) {
-    ir_skip_eol(from);
-
-    token_t keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || (keyw.subtype != IR_KEYW_ssa_function && keyw.subtype != IR_KEYW_function)) {
-        cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `ssa_function` or `function`");
-        return ast_from_va(IR_AST_GARBAGE, 1, keyw);
+ir_ast_function_t *ir_parse_func(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    skip_eol(from);
+    size_t  errors  = from->cctx->n_err;
+    token_t keyword = tkn_peek(from);
+    if (!is_function(keyword)) {
+        cctx_diagnostic(from->cctx, keyword.pos, DIAG_ERR, "Expected `ssa_function` or `function`");
+        until_eol(from);
+        return NULL;
     }
-
-    token_t ident = tkn_next(from);
-    if (ident.type != TOKENTYPE_IDENT || ident.subtype != IR_IDENT_GLOBAL) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected global identifier");
-        return ast_from_va(IR_AST_GARBAGE, 1, ident);
+    tkn_delete(tkn_next(from));
+    ir_ast_ident_t *name = parse_ident(from, IR_IDENT_GLOBAL);
+    if (!name) {
+        until_eol(from);
+        return NULL;
     }
-
-    size_t   arr_len = 0;
-    size_t   arr_cap = 16;
-    token_t *arr     = lilycc_calloc(arr_cap, sizeof(token_t));
-    bool     garbage = false;
-
-    while (1) {
-        token_t peek = tkn_peek(from);
-        if (peek.type == TOKENTYPE_EOF) {
-            break;
+    bool              ok    = expect_eol(from);
+    vec_ir_ast_stmt_t stmts = VEC_INIT;
+    pos_t             end   = name->pos;
+    skip_eol(from);
+    while (tkn_peek(from).type != TOKENTYPE_EOF && !is_function(tkn_peek(from))) {
+        ir_ast_stmt_t *stmt = ir_parse_stmt(from, profile_opt);
+        if (stmt) {
+            end = stmt->pos;
+            vec_push(&stmts, stmt);
+        } else {
+            ok = false;
         }
-        if (peek.type == TOKENTYPE_KEYWORD
-            && (peek.subtype == IR_KEYW_ssa_function || peek.subtype == IR_KEYW_function)) {
-            break;
-        }
-        token_t stmt = ir_parse_stmt(from);
-        if (stmt.subtype == IR_AST_GARBAGE) {
-            garbage = true;
-        }
-        array_lencap_insert_strong(&arr, sizeof(token_t), &arr_len, &arr_cap, &stmt, arr_len);
-        ir_skip_eol(from);
+        skip_eol(from);
     }
-
-    return ast_from_va(garbage ? IR_AST_GARBAGE : IR_AST_FUNCTION, 3, keyw, ident, ast_from(IR_AST_LIST, arr_len, arr));
+    if (!ok || from->cctx->n_err != errors) {
+        ir_ast_ident_delete(name);
+        vec_foreach_val(&stmts, ir_ast_stmt_delete);
+        vec_clear(&stmts);
+        return NULL;
+    }
+    pos_t body_pos = stmts.len ? pos_including(stmts.arr[0]->pos, end) : name->pos;
+    return ir_ast_function_create(
+        pos_including(keyword.pos, end),
+        keyword.subtype == IR_KEYW_ssa_function,
+        keyword.pos,
+        name,
+        ir_ast_stmt_list_create(body_pos, stmts)
+    );
 }

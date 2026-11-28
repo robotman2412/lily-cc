@@ -182,7 +182,7 @@ static void compile_ir(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile)
         if (tkn_peek(tctx).type == TOKENTYPE_EOF || cctx->n_err) {
             break;
         }
-        ir_func_t *ir = ir_func_deserialize(tctx);
+        ir_func_t *ir = ir_func_deserialize(tctx, profile);
         if (!ir) {
             break;
         }

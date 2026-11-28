@@ -26,7 +26,10 @@ void ir_func_serialize(ir_func_t const *func, backend_profile_t const *profile_o
 
 // Deserialize a single IR function from the file.
 // Call multiple times on a single file if you want all the functions.
-ir_func_t *ir_func_deserialize(tokenizer_t *from);
+// profile_opt may be NULL unless CPU registers occur in the input.
+ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profile_opt);
 // Helper to deserialize a single IR function from a string.
 // Returns NULL if there are any syntax errors.
-ir_func_t *ir_func_deserialize_str(char const *data, size_t data_len, char const *virt_filename);
+ir_func_t *ir_func_deserialize_str(
+    char const *data, size_t data_len, char const *virt_filename, backend_profile_t const *profile_opt
+);

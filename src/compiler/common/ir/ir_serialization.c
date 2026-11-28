@@ -242,154 +242,200 @@ void ir_func_serialize(ir_func_t const *func, backend_profile_t const *profile_o
 
 
 
+// Resolve a typed AST name without retaining pointers into the AST.
+static void *ir_ast_lookup(tokenizer_t *from, map_t const *map, ir_ast_ident_t const *name, char const *kind) {
+    void *value = map_get(map, name->name);
+    if (!value) {
+        cctx_diagnostic(from->cctx, name->pos, DIAG_ERR, "%s %%%s not found", kind, name->name);
+    }
+    return value;
+}
+
+static bool ir_ast_resolve_retval(tokenizer_t *from, ir_func_t *func, ir_ast_retval_t const *ast, ir_retval_t *value) {
+    switch (ast->tag) {
+        case IR_AST_TAG_RETVAL_IDENT:
+            *value = IR_RETVAL_VAR(ir_ast_lookup(from, &func->var_by_name, ast->retval_ident, "Variable"));
+            return value->dest_var != NULL;
+        case IR_AST_TAG_RETVAL_STRUCT:
+            *value
+                = IR_RETVAL_STRUCT(ir_ast_lookup(from, &func->frame_by_name, ast->retval_struct->frame, "Stack frame"));
+            return value->dest_struct != NULL;
+        case IR_AST_TAG_RETVAL_REG:
+            if (ast->retval_regno > (regno_t)-1) {
+                cctx_diagnostic(from->cctx, ast->pos, DIAG_ERR, "Register index is too large for IR");
+                return false;
+            }
+            *value = IR_RETVAL_REG(ast->retval_regno);
+            return true;
+        case IR_AST_TAG_RETVAL_GARBAGE: return false;
+    }
+    UNREACHABLE();
+}
+
+static bool
+    ir_ast_resolve_operand(tokenizer_t *from, ir_func_t *func, ir_ast_operand_t const *ast, ir_operand_t *value) {
+    switch (ast->tag) {
+        case IR_AST_TAG_OPERAND_IDENT:
+            *value = IR_OPERAND_VAR(ir_ast_lookup(from, &func->var_by_name, ast->operand_ident, "Variable"));
+            return value->var != NULL;
+        case IR_AST_TAG_OPERAND_CONSTANT: *value = IR_OPERAND_CONST(ast->operand_constant->value); return true;
+        case IR_AST_TAG_OPERAND_UNDEF: *value = IR_OPERAND_UNDEF(ast->operand_undef); return true;
+        case IR_AST_TAG_OPERAND_REG: *value = IR_OPERAND_REG(ast->operand_regno); return true;
+        case IR_AST_TAG_OPERAND_STRUCT:
+            *value = IR_OPERAND_STRUCT(
+                ir_ast_lookup(from, &func->frame_by_name, ast->operand_struct->frame, "Stack frame")
+            );
+            return value->struct_frame != NULL;
+        case IR_AST_TAG_OPERAND_MEM: {
+            ir_ast_memoperand_t const *mem = ast->operand_mem;
+            *value                         = IR_OPERAND_MEM(((ir_memref_t){.data_type = mem->type}));
+            uint64_t offset                = mem->offset ? mem->offset->value.constl : 0;
+            value->mem.offset              = mem->subtract ? (int64_t)(0 - offset) : (int64_t)offset;
+            ir_ast_ident_t const *base     = mem->base;
+            if (!base) {
+                value->mem.base_type = IR_MEMBASE_ABS;
+            } else if (base->kind == IR_IDENT_GLOBAL) {
+                // Instruction constructors copy symbol names.
+                value->mem.base_type = IR_MEMBASE_SYM;
+                value->mem.base_sym  = base->name;
+            } else if ((value->mem.base_code = map_get(&func->code_by_name, base->name))) {
+                value->mem.base_type = IR_MEMBASE_CODE;
+            } else if ((value->mem.base_frame = map_get(&func->frame_by_name, base->name))) {
+                value->mem.base_type = IR_MEMBASE_FRAME;
+            } else if ((value->mem.base_var = map_get(&func->var_by_name, base->name))) {
+                value->mem.base_type = IR_MEMBASE_VAR;
+            } else {
+                cctx_diagnostic(
+                    from->cctx,
+                    base->pos,
+                    DIAG_ERR,
+                    "Variable, code or stack frame %%%s not found",
+                    base->name
+                );
+                return false;
+            }
+            return true;
+        }
+        case IR_AST_TAG_OPERAND_GARBAGE: return false;
+    }
+    UNREACHABLE();
+}
+
 // Deserialize a single IR function from the file.
 // Call multiple times on a single file if you want all the functions.
-ir_func_t *ir_func_deserialize(tokenizer_t *from) {
-    // Parse the function declaration.
-    token_t const ast = ir_parse_func(from);
-    if (ast.type != TOKENTYPE_AST || ast.subtype != IR_AST_FUNCTION) {
+ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profile_opt) {
+    ir_ast_function_t *ast = ir_parse_func(from, profile_opt);
+    if (!ast) {
         return NULL;
     }
-
-    // Actually create the function.
-    ir_func_t *func   = ir_func_create_empty(ast.params[1].strval);
-    func->enforce_ssa = ast.params[0].subtype == IR_KEYW_ssa_function;
-    bool has_entry    = false;
-    bool has_errors   = false;
-
-    // Pass 1: Definitions.
+    size_t     errors = from->cctx->n_err;
+    ir_func_t *func   = ir_func_create_empty(ast->name->name);
+    func->enforce_ssa = ast->is_ssa;
+    bool  has_entry   = false;
+    bool  has_errors  = false;
     set_t taken_names = STR_SET_EMPTY;
-#define claim_name(name)                                                                                               \
-    if (!set_add(&taken_names, (name).strval)) {                                                                       \
+#define claim_name(ident)                                                                                              \
+    if (!set_add(&taken_names, (ident)->name)) {                                                                       \
         has_errors = true;                                                                                             \
-        cctx_diagnostic(from->cctx, (name).pos, DIAG_ERR, "Redefinition of %%%s", (name).strval);                      \
+        cctx_diagnostic(from->cctx, (ident)->pos, DIAG_ERR, "Redefinition of %%%s", (ident)->name);                    \
     } else
 
-    for (size_t i = 0; i < ast.params[2].params_len; i++) {
-        token_t const *stmt = &ast.params[2].params[i];
-        switch (stmt->subtype) {
-            default: UNREACHABLE();
-            case IR_AST_VAR: {
-                claim_name(stmt->params[0]) {
-                    ir_var_create(func, stmt->params[1].subtype - IR_KEYW_i8 + IR_PRIM_i8, stmt->params[0].strval);
+    // Pass 1: Definitions, including names referenced before their declaration.
+    for (size_t i = 0; i < ast->stmts->items.len; i++) {
+        ir_ast_stmt_t const *stmt = ast->stmts->items.arr[i];
+        switch (stmt->tag) {
+            case IR_AST_TAG_STMT_VAR: {
+                ir_ast_var_t const *var = stmt->stmt_var;
+                claim_name(var->name) {
+                    ir_var_create(func, var->type, var->name->name);
                 }
-            } break;
-            case IR_AST_CODE: {
-                claim_name(stmt->params[0]) {
-                    ir_code_create(func, stmt->params[0].strval);
+                break;
+            }
+            case IR_AST_TAG_STMT_CODE: {
+                ir_ast_ident_t const *name = stmt->stmt_code->name;
+                claim_name(name) {
+                    ir_code_create(func, name->name);
                 }
-            } break;
-            case IR_AST_FRAME: {
-                claim_name(stmt->params[0]) {
-                    ir_frame_create(func, stmt->params[1].ival, stmt->params[2].ival, stmt->params[0].strval);
+                break;
+            }
+            case IR_AST_TAG_STMT_FRAME: {
+                ir_ast_frame_t const *frame = stmt->stmt_frame;
+                claim_name(frame->name) {
+                    ir_frame_create(func, frame->size->value.constl, frame->align->value.constl, frame->name->name);
                 }
-            } break;
-            case IR_AST_ARG:
-            case IR_AST_ENTRY:
-            case IR_AST_INSN: break;
+                break;
+            }
+            default: break;
         }
     }
 #undef claim_name
 
     // Pass 2: References and instructions.
     ir_code_t *cur_code = NULL;
-#define expect_str_var     "variable"
-#define notfound_str_var   "Variable"
-#define expect_str_frame   "stack frame"
-#define notfound_str_frame "Stack frame"
-#define expect_str_code    "code"
-#define notfound_str_code  "Code"
-#define get_by_name(type, name)                                                                                        \
-    ({                                                                                                                 \
-        ir_##type##_t *get_by_name_ = map_get(&func->type##_by_name, (name).strval);                                   \
-        if (!get_by_name_ && set_contains(&taken_names, (name).strval)) {                                              \
-            cctx_diagnostic(from->cctx, (name).pos, DIAG_ERR, "Expected " expect_str_##type);                          \
-        } else if (!get_by_name_) {                                                                                    \
-            cctx_diagnostic(from->cctx, (name).pos, DIAG_ERR, notfound_str_##type " not found");                       \
-        }                                                                                                              \
-        get_by_name_;                                                                                                  \
-    })
-
-    for (size_t i = 0; i < ast.params[2].params_len; i++) {
-        token_t const *stmt = &ast.params[2].params[i];
-        switch (stmt->subtype) {
-            default: UNREACHABLE();
-            case IR_AST_VAR:
-            case IR_AST_FRAME: break;
-            case IR_AST_CODE: {
-                cur_code = map_get(&func->code_by_name, stmt->params[0].strval);
-            } break;
-            case IR_AST_STRUCT: {
-                ir_funcarg_t arg = {
-                    .arg_type     = IR_FUNCARG_TYPE_STRUCT,
-                    .struct_frame = get_by_name(frame, stmt->params[0]),
-                };
-                array_len_insert_strong(&func->args, sizeof(ir_funcarg_t), &func->args_len, &arg, func->args_len);
-            } break;
-            case IR_AST_ARG: {
-                if (stmt->params[0].type == TOKENTYPE_IDENT) {
-                    ir_funcarg_t arg = {.arg_type = IR_FUNCARG_TYPE_VAR, .var = get_by_name(var, stmt->params[0])};
-                    if (arg.var && arg.var->arg_index < 0) {
-                        arg.var->arg_index = (ptrdiff_t)func->args_len;
-                        array_len_insert_strong(
-                            &func->args,
-                            sizeof(ir_funcarg_t),
-                            &func->args_len,
-                            &arg,
-                            func->args_len
-                        );
-                    }
-                } else {
-                    ir_funcarg_t arg
-                        = {.arg_type     = IR_FUNCARG_TYPE_IGNORED,
-                           .ignored_prim = stmt->params[0].subtype - IR_KEYW_i8 + IR_PRIM_i8};
-                    array_len_insert_strong(&func->args, sizeof(ir_funcarg_t), &func->args_len, &arg, func->args_len);
+#define get_by_name(type, name) ir_ast_lookup(from, &func->type##_by_name, (name), #type)
+    for (size_t i = 0; i < ast->stmts->items.len; i++) {
+        ir_ast_stmt_t const *stmt = ast->stmts->items.arr[i];
+        switch (stmt->tag) {
+            case IR_AST_TAG_STMT_VAR:
+            case IR_AST_TAG_STMT_FRAME: break;
+            case IR_AST_TAG_STMT_GARBAGE: has_errors = true; break;
+            case IR_AST_TAG_STMT_CODE: cur_code = map_get(&func->code_by_name, stmt->stmt_code->name->name); break;
+            case IR_AST_TAG_STMT_ARG: {
+                ir_retval_t dest;
+                if (!ir_ast_resolve_retval(from, func, stmt->stmt_arg->value, &dest)) {
+                    break;
                 }
-            } break;
-            case IR_AST_ENTRY: {
-                if (has_entry) {
-                    cctx_diagnostic(from->cctx, stmt->params[0].pos, DIAG_ERR, "Function may only have one entrypoint");
-                    has_errors = true;
-                } else {
-                    func->entry = get_by_name(code, stmt->params[0]);
-                    has_entry   = true;
-                }
-            } break;
-            case IR_AST_INSN: {
-                bool insn_ok = true;
-
-                if (stmt->params[1].subtype == IR_KEYW_comb) {
-                    token_t const *rets = &stmt->params[0];
-                    token_t const *args = &stmt->params[2];
-                    ir_var_t      *dest = rets->params_len == 1 ? get_by_name(var, rets->params[0]) : NULL;
-                    if (!cur_code || !dest || (func->enforce_ssa && dest->assigned_at.len)) {
-                        cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Invalid combinator destination");
-                        has_errors = true;
+                ir_funcarg_t arg;
+                if (dest.type == IR_RETVAL_TYPE_STRUCT) {
+                    arg = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_STRUCT, .struct_frame = dest.dest_struct};
+                } else if (dest.type == IR_RETVAL_TYPE_VAR) {
+                    if (dest.dest_var->arg_index >= 0) {
+                        cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Duplicate argument");
                         break;
                     }
-                    ir_combinator_t *bindings = lilycc_calloc(args->params_len, sizeof(ir_combinator_t));
-                    for (size_t j = 0; j < args->params_len; j++) {
-                        token_t const *binding = &args->params[j];
-                        ir_code_t     *pred    = get_by_name(code, binding->params[0]);
-                        token_t const *value   = &binding->params[1];
-                        ir_operand_t   operand;
-                        if (value->type == TOKENTYPE_IDENT) {
-                            ir_var_t *var = get_by_name(var, *value);
-                            if (!var) {
-                                insn_ok = false;
-                                continue;
-                            }
-                            operand = IR_OPERAND_VAR(var);
-                        } else if (value->type == TOKENTYPE_KEYWORD) {
-                            operand = IR_OPERAND_CONST(IR_CONST_BOOL(value->subtype == IR_KEYW_true));
-                        } else if (value->type == TOKENTYPE_OTHER) {
-                            operand = IR_OPERAND_UNDEF(value->ival);
-                        } else {
-                            operand = IR_OPERAND_CONST(((ir_const_t){
-                                .prim_type = value->subtype,
-                                .constl    = value->ival,
-                                .consth    = value->ivalh,
-                            }));
+                    dest.dest_var->arg_index = (ptrdiff_t)func->args_len;
+                    arg                      = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_VAR, .var = dest.dest_var};
+                } else {
+                    cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Function argument must be a variable or struct");
+                    break;
+                }
+                array_len_insert_strong(&func->args, sizeof(ir_funcarg_t), &func->args_len, &arg, func->args_len);
+                break;
+            }
+            case IR_AST_TAG_STMT_ENTRY:
+                if (has_entry) {
+                    cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Function may only have one entrypoint");
+                } else {
+                    func->entry = get_by_name(code, stmt->stmt_entry->name);
+                    has_entry   = true;
+                }
+                break;
+            case IR_AST_TAG_STMT_INSN: {
+                ir_ast_insn_t const *insn    = stmt->stmt_insn;
+                bool                 insn_ok = true;
+                if (!cur_code) {
+                    cctx_diagnostic(from->cctx, insn->pos, DIAG_ERR, "Instruction must be in a code block");
+                    break;
+                }
+                if (insn->mnemonic == IR_KEYW_comb) {
+                    ir_ast_retval_list_t const *rets = insn->returns;
+                    ir_ast_bind_list_t const   *args = insn->bindings;
+                    ir_var_t *dest = rets->items.len == 1 && rets->items.arr[0]->tag == IR_AST_TAG_RETVAL_IDENT
+                                         ? get_by_name(var, rets->items.arr[0]->retval_ident)
+                                         : NULL;
+                    if (!dest || !args->items.len
+                        || (func->enforce_ssa && (dest->assigned_at.len || dest->arg_index >= 0))) {
+                        cctx_diagnostic(from->cctx, insn->pos, DIAG_ERR, "Invalid combinator destination");
+                        break;
+                    }
+                    ir_combinator_t *bindings = lilycc_calloc(args->items.len, sizeof(ir_combinator_t));
+                    for (size_t j = 0; j < args->items.len; j++) {
+                        ir_ast_bind_t const *binding = args->items.arr[j];
+                        ir_code_t           *pred    = get_by_name(code, binding->pred);
+                        ir_operand_t         operand;
+                        if (!ir_ast_resolve_operand(from, func, binding->value, &operand)) {
+                            insn_ok = false;
+                            continue;
                         }
                         if (!pred || ir_operand_prim(operand) != dest->prim_type) {
                             cctx_diagnostic(from->cctx, binding->pos, DIAG_ERR, "Invalid combinator binding");
@@ -399,117 +445,77 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         }
                     }
                     if (insn_ok) {
-                        ir_add_combinator(IR_APPEND(cur_code), dest, args->params_len, bindings);
+                        ir_add_combinator(IR_APPEND(cur_code), dest, args->items.len, bindings);
                     } else {
                         lilycc_free(bindings);
+                        has_errors = true;
                     }
                     break;
                 }
 
-                // Find return vars.
-                size_t       returns_len = stmt->params[0].params_len;
+                size_t       returns_len = insn->returns->items.len;
                 ir_retval_t *returns     = lilycc_calloc(returns_len, sizeof(ir_retval_t));
-                for (size_t i = 0; i < returns_len; i++) {
-                    // TODO: Structs and registers must be supported here.
-                    token_t const *tkn  = &stmt->params[0].params[i];
-                    ir_var_t      *var  = get_by_name(var, *tkn);
-                    returns[i]          = IR_RETVAL_VAR(var);
-                    insn_ok            &= returns[i].dest_var != NULL;
+                for (size_t j = 0; j < returns_len; j++) {
+                    insn_ok &= ir_ast_resolve_retval(from, func, insn->returns->items.arr[j], &returns[j]);
+                }
+                size_t        operands_len = insn->operands->items.len;
+                ir_operand_t *operands     = lilycc_calloc(operands_len, sizeof(ir_operand_t));
+                for (size_t j = 0; j < operands_len; j++) {
+                    insn_ok &= ir_ast_resolve_operand(from, func, insn->operands->items.arr[j], &operands[j]);
+                }
+                if (!insn_ok) {
+                    lilycc_free(operands);
+                    lilycc_free(returns);
+                    has_errors = true;
+                    break;
                 }
 
-                // Find operands.
-                size_t        operands_len = stmt->params[2].params_len;
-                ir_operand_t *operands     = lilycc_calloc(operands_len, sizeof(ir_operand_t));
-                for (size_t i = 0; i < operands_len; i++) {
-                    token_t const *operand_ast = &stmt->params[2].params[i];
-                    ir_operand_t  *operand     = &operands[i];
-                    if (operand_ast->type == TOKENTYPE_IDENT) {
-                        // Variable operand.
-                        ir_var_t *var = get_by_name(var, *operand_ast);
-                        if (!var) {
-                            insn_ok = false;
-                            insn_ok = false;
-                        }
-                        operands[i] = IR_OPERAND_VAR(var);
-
-                    } else if (operand_ast->type == TOKENTYPE_AST) {
-                        // Memory operand.
-                        token_t const *base_tkn;
-                        switch (operand_ast->subtype) {
-                            case IR_AST_MEMOPERAND: operand->type = IR_OPERAND_TYPE_MEM; break;
-                            case IR_AST_STRUCTOPERAND: operand->type = IR_OPERAND_TYPE_STRUCT; break;
-                            default: UNREACHABLE();
-                        }
-                        size_t nontype = 0;
-                        if (operand_ast->params[0].type == TOKENTYPE_KEYWORD) {
-                            // With a type.
-                            nontype                = 1;
-                            operand->mem.data_type = operand_ast->params[0].subtype - IR_KEYW_i8 + IR_PRIM_i8;
-                        } else {
-                            // Without a type.
-                            operand->mem.data_type = IR_N_PRIM;
-                        }
-                        if (operand_ast->params[nontype].type == TOKENTYPE_ICONST) {
-                            base_tkn            = &operand_ast->params[nontype + 2];
-                            operand->mem.offset = (int64_t)operand_ast->params[nontype].ival;
-                            if (operand_ast->params_len > nontype + 1
-                                && operand_ast->params[nontype + 1].subtype == IR_TKN_SUB) {
-                                operand->mem.offset *= -1;
-                            }
-                        } else {
-                            base_tkn            = &operand_ast->params[nontype];
-                            operand->mem.offset = 0;
-                        }
-                        // TODO: Set correct IR primitive type for this memref.
-                        if (!base_tkn) {
-                            operand->mem.base_type = IR_MEMBASE_ABS;
-                        } else if (base_tkn->subtype == IR_IDENT_GLOBAL) {
-                            operand->mem.base_sym  = base_tkn->strval;
-                            operand->mem.base_type = IR_MEMBASE_SYM;
-                        } else if (map_get(&func->code_by_name, base_tkn->strval)) {
-                            operand->mem.base_code = map_get(&func->code_by_name, base_tkn->strval);
-                            operand->mem.base_type = IR_MEMBASE_CODE;
-                        } else if (map_get(&func->frame_by_name, base_tkn->strval)) {
-                            operand->mem.base_frame = map_get(&func->frame_by_name, base_tkn->strval);
-                            operand->mem.base_type  = IR_MEMBASE_FRAME;
-                        } else if (map_get(&func->var_by_name, base_tkn->strval)) {
-                            operand->mem.base_var  = map_get(&func->var_by_name, base_tkn->strval);
-                            operand->mem.base_type = IR_MEMBASE_VAR;
-                        } else {
+                // Struct values are valid for calls and returns, but are not
+                // scalar expressions. Reject them before querying primitive types.
+                bool expression = false;
+                switch (insn->mnemonic) {
+#define IR_OP1_DEF(x) case IR_KEYW_##x:
+#include "defs/ir_op1.inc"
+#define IR_OP2_DEF(x) case IR_KEYW_##x:
+#include "defs/ir_op2.inc"
+                    expression = true;
+                    break;
+                    default: break;
+                }
+                for (size_t j = 0; j < operands_len; j++) {
+                    if (operands[j].type == IR_OPERAND_TYPE_STRUCT
+                        && (expression || (insn->mnemonic == IR_KEYW_branch && j == 1))) {
+                        cctx_diagnostic(
+                            from->cctx,
+                            insn->operands->items.arr[j]->pos,
+                            DIAG_ERR,
+                            "Expected a scalar operand"
+                        );
+                        insn_ok = false;
+                    }
+                }
+                if (expression) {
+                    for (size_t j = 0; j < returns_len; j++) {
+                        if (returns[j].type == IR_RETVAL_TYPE_STRUCT) {
                             cctx_diagnostic(
                                 from->cctx,
-                                base_tkn->pos,
+                                insn->returns->items.arr[j]->pos,
                                 DIAG_ERR,
-                                "Variable, code, symbol or stack frame not found"
+                                "Expected a scalar destination"
                             );
                             insn_ok = false;
-                            insn_ok = false;
                         }
-
-                    } else if (
-                        operand_ast->type == TOKENTYPE_KEYWORD
-                        && (operand_ast->subtype == IR_KEYW_true || operand_ast->subtype == IR_KEYW_false)
-                    ) {
-                        operands[i] = IR_OPERAND_CONST(IR_CONST_BOOL(operand_ast->subtype == IR_KEYW_true));
-                    } else if (operand_ast->type == TOKENTYPE_OTHER && operand_ast->subtype == IR_TKN_UNDEF) {
-                        operands[i] = IR_OPERAND_UNDEF(operand_ast->ival);
-                    } else {
-                        // Constant operand.
-                        operands[i] = IR_OPERAND_CONST(((ir_const_t){
-                            .prim_type = operand_ast->subtype,
-                            .consth    = operand_ast->ivalh,
-                            .constl    = operand_ast->ival,
-                        }));
                     }
                 }
 
                 // Assert SSA preconditions.
                 if (func->enforce_ssa) {
-                    for (size_t i = 0; i < stmt->params[0].params_len; i++) {
-                        if (returns[i].type == IR_RETVAL_TYPE_VAR && returns[i].dest_var->assigned_at.len) {
+                    for (size_t i = 0; i < insn->returns->items.len; i++) {
+                        if (returns[i].type == IR_RETVAL_TYPE_VAR
+                            && (returns[i].dest_var->assigned_at.len || returns[i].dest_var->arg_index >= 0)) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[0].params[i].pos,
+                                insn->returns->items.arr[i]->pos,
                                 DIAG_ERR,
                                 "SSA function variable assigned more than once"
                             );
@@ -519,7 +525,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 }
 
                 // Assert operand count.
-                switch (stmt->params[1].subtype) {
+                switch (insn->mnemonic) {
                     default: break;
 #define IR_OP1_DEF(x) case IR_KEYW_##x:
 #include "defs/ir_op1.inc"
@@ -530,7 +536,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_callframe_enter:
                     case IR_KEYW_callframe_exit:
                         if (operands_len != 1) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction takes 1 operand");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction takes 1 operand");
                             insn_ok = false;
                         }
                         break;
@@ -539,28 +545,34 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_branch:
                     case IR_KEYW_store:
                         if (operands_len != 2) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction takes 2 operands");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction takes 2 operands");
                             insn_ok = false;
                         }
                         break;
                     case IR_KEYW_memcpy:
                     case IR_KEYW_memset:
                         if (operands_len != 3) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction takes 3 operands");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction takes 3 operands");
+                            insn_ok = false;
+                        }
+                        break;
+                    case IR_KEYW_call:
+                        if (!operands_len) {
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Call requires a target");
                             insn_ok = false;
                         }
                         break;
                     case IR_KEYW_clobber:
                     case IR_KEYW_epilogue:
                         if (operands_len) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction takes no operands");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction takes no operands");
                             insn_ok = false;
                         }
                         break;
                 }
 
                 // Assert return count.
-                switch (stmt->params[1].subtype) {
+                switch (insn->mnemonic) {
                     default: break;
 #define IR_OP1_DEF(x) case IR_KEYW_##x:
 #include "defs/ir_op1.inc"
@@ -571,10 +583,17 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_comb:
                     case IR_KEYW_alloca:
                         if (returns_len != 1) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction returns 1 value");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction returns 1 value");
                             insn_ok = false;
                         }
                         break;
+                    case IR_KEYW_call:
+                        if (returns_len > 1) {
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Call returns at most 1 value");
+                            insn_ok = false;
+                        }
+                        break;
+                    case IR_KEYW_jump:
                     case IR_KEYW_return:
                     case IR_KEYW_store:
                     case IR_KEYW_branch:
@@ -585,7 +604,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_mark_used:
                     case IR_KEYW_epilogue:
                         if (returns_len != 0) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction returns nothing");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction returns nothing");
                             insn_ok = false;
                         }
                         break;
@@ -595,17 +614,18 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 if (!insn_ok) {
                     lilycc_free(operands);
                     lilycc_free(returns);
+                    has_errors = true;
                     break;
                 }
-                switch (stmt->params[1].subtype) {
+                switch (insn->mnemonic) {
                     default: break;
 
                     case IR_KEYW_branch:
                         // Second operand must be `bool`.
-                        if (ir_operand_prim(operands[1]) != IR_PRIM_bool) {
+                        if (operands[1].type != IR_OPERAND_TYPE_REG && ir_operand_prim(operands[1]) != IR_PRIM_bool) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[1].pos,
+                                insn->operands->items.arr[1]->pos,
                                 DIAG_ERR,
                                 "Branch condition must be `bool`"
                             );
@@ -614,7 +634,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (operands[1].type == IR_OPERAND_TYPE_MEM) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[1].pos,
+                                insn->operands->items.arr[1]->pos,
                                 DIAG_ERR,
                                 "Operand must not be a memory operand"
                             );
@@ -629,7 +649,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                             if (operands[0].mem.base_type != IR_MEMBASE_CODE) {
                                 cctx_diagnostic(
                                     from->cctx,
-                                    stmt->params[2].params[0].pos,
+                                    insn->operands->items.arr[0]->pos,
                                     DIAG_ERR,
                                     "Operand must relative to code"
                                 );
@@ -637,7 +657,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                             } else if (operands[0].mem.offset != 0) {
                                 cctx_diagnostic(
                                     from->cctx,
-                                    stmt->params[2].params[0].pos,
+                                    insn->operands->items.arr[0]->pos,
                                     DIAG_ERR,
                                     "Operand must have offset 0"
                                 );
@@ -652,7 +672,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (ir_operand_prim(operands[2]) != IR_PRIM_i8) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[2].pos,
+                                insn->operands->items.arr[2]->pos,
                                 DIAG_ERR,
                                 "Operand must be of u8 or s8 type"
                             );
@@ -665,7 +685,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (operands[1].type != IR_OPERAND_TYPE_MEM) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[1].pos,
+                                insn->operands->items.arr[1]->pos,
                                 DIAG_ERR,
                                 "Operand must be a memory operand"
                             );
@@ -677,7 +697,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (!ir_prim_is_integer(ir_operand_prim(operands[2]))) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[2].pos,
+                                insn->operands->items.arr[2]->pos,
                                 DIAG_ERR,
                                 "Operand must be of integer type"
                             );
@@ -693,7 +713,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (operands[0].type != IR_OPERAND_TYPE_MEM) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[0].pos,
+                                insn->operands->items.arr[0]->pos,
                                 DIAG_ERR,
                                 "Operand must be a memory operand"
                             );
@@ -719,7 +739,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                                 && returns[0].dest_var->prim_type != IR_PRIM_bool)) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[0].pos,
+                                insn->returns->pos,
                                 DIAG_ERR,
                                 "Instruction always return `bool`"
                             );
@@ -736,10 +756,11 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_bneg:
                         // Operand must be an integer or bool.
                         for (size_t i = 0; i < operands_len; i++) {
-                            if (ir_operand_prim(operands[i]) > IR_PRIM_bool) {
+                            if (operands[i].type != IR_OPERAND_TYPE_REG
+                                && ir_operand_prim(operands[i]) > IR_PRIM_bool) {
                                 cctx_diagnostic(
                                     from->cctx,
-                                    stmt->params[2].params[i].pos,
+                                    insn->operands->items.arr[i]->pos,
                                     DIAG_ERR,
                                     "Operand must be an integer type or `bool`"
                                 );
@@ -760,21 +781,23 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         // Operand must equal return type.
                         for (size_t i = 0; i < operands_len; i++) {
                             if (returns[0].type == IR_RETVAL_TYPE_STRUCT
-                                || (returns[0].type == IR_RETVAL_TYPE_VAR
+                                || (returns[0].type == IR_RETVAL_TYPE_VAR && operands[i].type != IR_OPERAND_TYPE_REG
                                     && ir_operand_prim(operands[i]) != returns[0].dest_var->prim_type)) {
                                 cctx_diagnostic(
                                     from->cctx,
-                                    stmt->params[2].params[i].pos,
+                                    insn->operands->items.arr[i]->pos,
                                     DIAG_ERR,
                                     "Operand must match return type"
                                 );
-                                cctx_diagnostic(
-                                    from->cctx,
-                                    stmt->params[0].params[0].pos,
-                                    DIAG_HINT,
-                                    "Return type is %s",
-                                    ir_prim_name[returns[0].dest_var->prim_type]
-                                );
+                                if (returns[0].type == IR_RETVAL_TYPE_VAR) {
+                                    cctx_diagnostic(
+                                        from->cctx,
+                                        insn->returns->items.arr[0]->pos,
+                                        DIAG_HINT,
+                                        "Return type is %s",
+                                        ir_prim_name[returns[0].dest_var->prim_type]
+                                    );
+                                }
                                 insn_ok = false;
                             }
                         }
@@ -785,7 +808,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         if (operands[0].type != IR_OPERAND_TYPE_MEM) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[0].pos,
+                                insn->operands->items.arr[0]->pos,
                                 DIAG_ERR,
                                 "Operand must be a memory operand"
                             );
@@ -797,11 +820,13 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_mov:
                     operand_nomem:
                         // Operand must not be a memory operand.
-                        for (size_t i = stmt->params[1].subtype == IR_KEYW_call; i < operands_len; i++) {
-                            if (operands[i].type == IR_OPERAND_TYPE_MEM) {
+                        for (size_t i = insn->mnemonic == IR_KEYW_call; i < operands_len; i++) {
+                            if (operands[i].type == IR_OPERAND_TYPE_MEM
+                                || (operands[i].type == IR_OPERAND_TYPE_STRUCT && insn->mnemonic != IR_KEYW_return
+                                    && insn->mnemonic != IR_KEYW_call)) {
                                 cctx_diagnostic(
                                     from->cctx,
-                                    stmt->params[2].params[i].pos,
+                                    insn->operands->items.arr[i]->pos,
                                     DIAG_ERR,
                                     "Operand must not be a memory operand"
                                 );
@@ -812,10 +837,11 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
 
                     case IR_KEYW_alloca:
                         // Operand must be of integer type.
-                        if (!ir_prim_is_integer(ir_operand_prim(operands[0]))) {
+                        if (operands[0].type != IR_OPERAND_TYPE_REG
+                            && !ir_prim_is_integer(ir_operand_prim(operands[0]))) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[0].pos,
+                                insn->operands->items.arr[0]->pos,
                                 DIAG_ERR,
                                 "Operand must be of integer type"
                             );
@@ -826,12 +852,12 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     case IR_KEYW_callframe_enter:
                     case IR_KEYW_callframe_exit:
                         if (operands_len != 1) {
-                            cctx_diagnostic(from->cctx, stmt->params[1].pos, DIAG_ERR, "Instruction takes 1 operand");
+                            cctx_diagnostic(from->cctx, insn->mnemonic_pos, DIAG_ERR, "Instruction takes 1 operand");
                             insn_ok = false;
                         } else if (operands[0].type != IR_OPERAND_TYPE_MEM) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[0].pos,
+                                insn->operands->items.arr[0]->pos,
                                 DIAG_ERR,
                                 "Operand must be a memory operand"
                             );
@@ -839,13 +865,18 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         } else if (operands[0].mem.base_type != IR_MEMBASE_FRAME) {
                             cctx_diagnostic(
                                 from->cctx,
-                                stmt->params[2].params[0].pos,
+                                insn->operands->items.arr[0]->pos,
                                 DIAG_ERR,
                                 "Memory reference must be a stack frame"
                             );
                             insn_ok = false;
                         } else if (operands[0].mem.offset != 0) {
-                            cctx_diagnostic(from->cctx, stmt->params[2].params[0].pos, DIAG_ERR, "Offset must be 0");
+                            cctx_diagnostic(
+                                from->cctx,
+                                insn->operands->items.arr[0]->pos,
+                                DIAG_ERR,
+                                "Offset must be 0"
+                            );
                             insn_ok = false;
                         }
                         break;
@@ -853,7 +884,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
 
                 // Finally append the instruction.
                 if (insn_ok) {
-                    switch (stmt->params[1].subtype) {
+                    switch (insn->mnemonic) {
                         default: UNREACHABLE();
 
                         case IR_KEYW_jump: ir_add_jump(IR_APPEND(cur_code), operands[0].mem.base_code); break;
@@ -869,8 +900,14 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                         case IR_KEYW_lea: ir_add_lea(IR_APPEND(cur_code), returns[0], operands[0].mem); break;
 
                         case IR_KEYW_call:
-                            fprintf(stderr, "TODO: Deserialize call instruction\n");
-                            abort();
+                            ir_add_call(
+                                IR_APPEND(cur_code),
+                                operands[0].mem,
+                                returns_len != 0,
+                                returns_len ? returns[0] : (ir_retval_t){0},
+                                operands_len - 1,
+                                operands + 1
+                            );
                             break;
 
                         case IR_KEYW_return: ir_add_return(IR_APPEND(cur_code), operands_len, operands); break;
@@ -880,7 +917,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                             ir_add_expr1(
                                 IR_APPEND(cur_code),
                                 returns[0],
-                                stmt->params[1].subtype - IR_KEYW_mov + IR_OP1_mov,
+                                insn->mnemonic - IR_KEYW_mov + IR_OP1_mov,
                                 operands[0]
                             );
                             break;
@@ -890,7 +927,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                             ir_add_expr2(
                                 IR_APPEND(cur_code),
                                 returns[0],
-                                stmt->params[1].subtype - IR_KEYW_sgtu + IR_OP2_sgtu,
+                                insn->mnemonic - IR_KEYW_sgtu + IR_OP2_sgtu,
                                 operands[0],
                                 operands[1]
                             );
@@ -922,44 +959,37 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                     }
                 }
 
+                has_errors |= !insn_ok;
                 lilycc_free(operands);
                 lilycc_free(returns);
             } break;
         }
     }
-#undef expect_str_var
-#undef notfound_str_var
-#undef expect_str_frame
-#undef notfound_str_frame
-#undef expect_str_code
-#undef notfound_str_code
 #undef get_by_name
-
-    if (func->code_list.len == 0) {
-        cctx_diagnostic(from->cctx, ast.params[0].pos, DIAG_ERR, "Function has no code");
-        has_errors = true;
+    if (!func->code_list.len) {
+        cctx_diagnostic(from->cctx, ast->keyword_pos, DIAG_ERR, "Function has no code");
     } else if (!has_entry) {
-        cctx_diagnostic(from->cctx, ast.params[0].pos, DIAG_ERR, "Function has no entrypoint");
-        has_errors = true;
+        cctx_diagnostic(from->cctx, ast->keyword_pos, DIAG_ERR, "Function has no entrypoint");
     }
-    if (has_errors) {
+    if (has_errors || from->cctx->n_err != errors) {
         ir_func_delete(func);
         func = NULL;
     }
-    tkn_delete(ast);
     set_clear(&taken_names);
-
+    ir_ast_function_delete(ast);
     return func;
 }
 
 // Helper to deserialize a single IR function from a string.
 // Returns NULL if there are any syntax errors.
-ir_func_t *ir_func_deserialize_str(char const *data, size_t data_len, char const *virt_filename) {
+ir_func_t *ir_func_deserialize_str(
+    char const *data, size_t data_len, char const *virt_filename, backend_profile_t const *profile_opt
+) {
     cctx_t      *cctx    = cctx_create();
     srcfile_t   *srcfile = srcfile_create(cctx, virt_filename, data, data_len);
     tokenizer_t *tctx    = ir_tkn_create(srcfile);
 
-    ir_func_t *res = ir_func_deserialize(tctx);
+    ir_func_t *res = ir_func_deserialize(tctx, profile_opt);
 
     dlist_foreach_node(diagnostic_t, diag, &cctx->diagnostics) {
         print_diagnostic(diag, stderr);

@@ -15,7 +15,9 @@ int main() {
     set_t set = PTR_SET_EMPTY;
 
     // Shouldn't crash.
-    set_foreach(void, varname, &set);
+    set_foreach(void, varname, &set) {
+        (void)varname;
+    }
     // Shouldn't crash.
     set_remove(&set, NULL);
 

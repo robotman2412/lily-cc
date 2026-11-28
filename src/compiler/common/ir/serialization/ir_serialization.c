@@ -3,7 +3,7 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
-#include "ir/ir_serialization.h"
+#include "ir_serialization.h"
 
 #include "arith128.h"
 #include "arrays.h"

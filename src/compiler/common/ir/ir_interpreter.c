@@ -3,7 +3,7 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
-#include "ir/ir_interpreter.h"
+#include "ir_interpreter.h"
 
 #include "arith128.h"
 #include "bitops.h"

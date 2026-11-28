@@ -3,12 +3,12 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
-#include "ir/ir_optimizer.h"
+#include "ir_optimizer.h"
 
 #include "arith128.h"
 #include "assert.h"
 #include "ir.h"
-#include "ir/ir_interpreter.h"
+#include "ir_interpreter.h"
 #include "ir_serialization.h"
 #include "ir_types.h"
 #include "list.h"

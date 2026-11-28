@@ -9,7 +9,7 @@
 #include "arrays.h"
 #include "bitops.h"
 #include "insn_proto.h"
-#include "ir/ir_optimizer.h"
+#include "ir_optimizer.h"
 #include "ir_types.h"
 #include "lilycc_malloc.h"
 #include "list.h"

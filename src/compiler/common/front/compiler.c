@@ -35,7 +35,6 @@ char const *const tokentype_name[] = {
     [TOKENTYPE_WHITESPACE] = "TOKENTYPE_WHITESPACE",
     [TOKENTYPE_EOL]        = "TOKENTYPE_EOL",
     [TOKENTYPE_EOF]        = "TOKENTYPE_EOF",
-    [TOKENTYPE_AST]        = "TOKENTYPE_AST",
 };
 
 // Get position from start to end (exclusive).
@@ -450,76 +449,4 @@ bool srcfile_seekprev(srcfile_t *file, pos_t *pos) {
     pos->col--;
     pos->off = tmp_off;
     return true;
-}
-
-
-// Create an empty AST token with a position.
-token_t ast_empty(int subtype, pos_t pos) {
-    return (token_t){
-        .pos        = pos,
-        .type       = TOKENTYPE_AST,
-        .subtype    = subtype,
-        .strval     = NULL,
-        .ival       = 0,
-        .params_len = 0,
-        .params     = NULL,
-    };
-}
-
-// Create an AST token with a fixed number of param tokens.
-token_t ast_from_va(int subtype, size_t n_param, ...) {
-    token_t *params = lilycc_malloc(sizeof(token_t) * n_param);
-    va_list  va;
-    va_start(va, n_param);
-    for (size_t i = 0; i < n_param; i++) {
-        params[i] = va_arg(va, token_t);
-    }
-    va_end(va);
-    return ast_from(subtype, n_param, params);
-}
-
-// Create an AST token with a fixed number of param tokens.
-token_t ast_from(int subtype, size_t n_param, token_t *params) {
-    pos_t min_pos = {0};
-    pos_t max_pos = {0};
-    for (size_t i = 0; i < n_param; i++) {
-        if (!min_pos.srcfile || params[i].pos.off < min_pos.off) {
-            min_pos = params[i].pos;
-        }
-        if (!max_pos.srcfile || params[i].pos.off + params[i].pos.len > max_pos.off + max_pos.len) {
-            max_pos = params[i].pos;
-        }
-    }
-    return (token_t){
-        .pos        = pos_including(min_pos, max_pos),
-        .type       = TOKENTYPE_AST,
-        .subtype    = subtype,
-        .strval     = NULL,
-        .ival       = 0,
-        .params_len = n_param,
-        .params     = params,
-    };
-}
-
-
-// Append one parameter to an AST node.
-void ast_append_param(token_t *ast, token_t param) {
-    array_len_insert_strong(&ast->params, sizeof(token_t), &ast->params_len, &param, ast->params_len);
-}
-
-// Append one or more parameters to an AST node.
-void ast_append_params_va(token_t *ast, size_t n_param, ...) {
-    size_t offset = ast->params_len;
-    array_len_resize_strong(&ast->params, sizeof(token_t), &ast->params_len, ast->params_len + n_param);
-    va_list va;
-    va_start(va, n_param);
-    for (size_t i = 0; i < n_param; i++) {
-        ast->params[offset + i] = va_arg(va, token_t);
-    }
-    va_end(va);
-}
-
-// Append one or more parameters to an AST node.
-void ast_append_params(token_t *ast, size_t n_param, token_t *params) {
-    array_len_insert_n_strong(&ast->params, sizeof(token_t), &ast->params_len, params, ast->params_len, n_param);
 }

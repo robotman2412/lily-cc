@@ -81,8 +81,6 @@ token_t other_tkn(c_tokentype_t type, pos_t from, pos_t to) {
         .subtype    = type,
         .strval     = NULL,
         .strval_len = 0,
-        .params_len = 0,
-        .params     = NULL,
     });
 }
 
@@ -353,8 +351,6 @@ token_t c_tkn_conv_number(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
             .subtype    = 0,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     } else if (toolarge) {
         char dec[40];
@@ -382,8 +378,6 @@ token_t c_tkn_conv_number(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
         .subtype    = c_prim,
         .strval     = NULL,
         .strval_len = 0,
-        .params_len = 0,
-        .params     = NULL,
     };
 }
 
@@ -432,8 +426,6 @@ static token_t c_tkn_ident(tokenizer_t *ctx, pos_t start_pos, char first) {
             .subtype    = keyw,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     }
 
@@ -443,8 +435,6 @@ static token_t c_tkn_ident(tokenizer_t *ctx, pos_t start_pos, char first) {
         .strval     = ptr,
         .strval_len = len,
         .subtype    = C_IDENT,
-        .params_len = 0,
-        .params     = NULL,
     };
 }
 
@@ -643,8 +633,6 @@ token_t c_tkn_conv_str(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
             .ival       = val,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     } else {
         array_lencap_insert_strong(&ptr, 1, &len, &cap, "", len);
@@ -654,8 +642,6 @@ token_t c_tkn_conv_str(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
             .strval     = ptr,
             .strval_len = len - 1,
             .ival       = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     }
 }
@@ -1037,8 +1023,6 @@ retry:
         .strval     = c_str,
         .strval_len = c_str_len,
         .ival       = 0,
-        .params_len = 0,
-        .params     = NULL,
     };
 #undef pos1
 }

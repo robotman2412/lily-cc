@@ -52,8 +52,6 @@ typedef enum {
     TOKENTYPE_EOL,
     // End of file.
     TOKENTYPE_EOF,
-    // AST node.
-    TOKENTYPE_AST,
 } tokentype_t;
 
 // Enum names of `tokentype_t` values.
@@ -164,10 +162,6 @@ struct token {
     size_t      strval_len;
     // Integer constant value.
     uint64_t    ival, ivalh;
-    // Number of parameters for AST node.
-    size_t      params_len;
-    // Parameters for AST node.
-    token_t    *params;
 };
 
 VEC_TYPE_DEF(vec_token_t, token_t)
@@ -206,39 +200,3 @@ int        srcfile_getc(srcfile_t *file, pos_t *pos);
 // Try to seek to the previous character in a source file.
 // Will stop at the beginnings of lines.
 bool       srcfile_seekprev(srcfile_t *file, pos_t *pos);
-
-// Create an empty AST token with a position.
-token_t ast_empty(int subtype, pos_t pos);
-// Create an AST token with a fixed number of param tokens.
-token_t ast_from_va(int subtype, size_t n_param, ...);
-// Create an AST token with a fixed number of param tokens.
-token_t ast_from(int subtype, size_t n_param, token_t *params);
-
-// Append one parameter to an AST node.
-void ast_append_param(token_t *ast, token_t param);
-// Append one or more parameters to an AST node.
-void ast_append_params_va(token_t *ast, size_t n_param, ...);
-// Append one or more parameters to an AST node.
-void ast_append_params(token_t *ast, size_t n_param, token_t *params);
-
-
-// Set an AST node's strval.
-static inline token_t ast_with_strval(token_t ast, char *strval) {
-    if (ast.strval) {
-        lilycc_free(ast.strval);
-    }
-    ast.strval = strval;
-    return ast;
-}
-
-// Set an AST node's ival.
-static inline token_t ast_with_ival(token_t ast, uint64_t ival) {
-    ast.ival = ival;
-    return ast;
-}
-
-// Set a token's pos.
-static inline token_t tkn_with_pos(token_t tkn, pos_t pos) {
-    tkn.pos = pos;
-    return tkn;
-}

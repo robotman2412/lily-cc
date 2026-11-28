@@ -45,8 +45,6 @@ static token_t other_tkn(ir_tokentype_t type, pos_t from, pos_t to) {
         .subtype    = type,
         .strval     = NULL,
         .strval_len = 0,
-        .params_len = 0,
-        .params     = NULL,
     });
 }
 
@@ -76,8 +74,6 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
             .subtype    = 0,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     }
 
@@ -132,12 +128,10 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
             .subtype    = 0,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     }
 
-    int const bitcount = ir_prim_bits(prim);
+    unsigned int const bitcount = ir_prim_bits(prim);
 
     // Negate and check for overflow.
     if (is_negative) {
@@ -215,8 +209,6 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
         .subtype    = prim,
         .strval     = NULL,
         .strval_len = 0,
-        .params_len = 0,
-        .params     = NULL,
     };
 }
 
@@ -254,8 +246,6 @@ static token_t ir_tkn_ident(tokenizer_t *ctx, pos_t start_pos, char first, bool 
                 .subtype    = keyw,
                 .strval     = NULL,
                 .strval_len = 0,
-                .params_len = 0,
-                .params     = NULL,
             };
         }
     }
@@ -266,8 +256,6 @@ static token_t ir_tkn_ident(tokenizer_t *ctx, pos_t start_pos, char first, bool 
         .strval     = ptr,
         .strval_len = len,
         .subtype    = IR_IDENT_BARE,
-        .params_len = 0,
-        .params     = NULL,
     };
 }
 
@@ -400,8 +388,6 @@ static token_t ir_tkn_str(tokenizer_t *ctx, pos_t start_pos, bool is_char) {
             .ival       = val,
             .strval     = NULL,
             .strval_len = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     } else {
         array_lencap_insert_strong(&ptr, 1, &len, &cap, "", len);
@@ -411,8 +397,6 @@ static token_t ir_tkn_str(tokenizer_t *ctx, pos_t start_pos, bool is_char) {
             .strval     = ptr,
             .strval_len = len - 1,
             .ival       = 0,
-            .params_len = 0,
-            .params     = NULL,
         };
     }
 }
@@ -587,12 +571,10 @@ retry:
         } else {
             // Invalid constant.
             return (token_t){
-                .pos        = pos_between(pos0, pos1),
-                .type       = TOKENTYPE_GARBAGE,
-                .strval     = NULL,
-                .ival       = 0,
-                .params_len = 0,
-                .params     = NULL,
+                .pos    = pos_between(pos0, pos1),
+                .type   = TOKENTYPE_GARBAGE,
+                .strval = NULL,
+                .ival   = 0,
             };
         }
     }
@@ -610,12 +592,10 @@ retry:
 
     // At this point, it's garbage.
     return (token_t){
-        .pos        = pos_between(pos0, pos1),
-        .type       = TOKENTYPE_GARBAGE,
-        .strval     = NULL,
-        .ival       = 0,
-        .params_len = 0,
-        .params     = NULL,
+        .pos    = pos_between(pos0, pos1),
+        .type   = TOKENTYPE_GARBAGE,
+        .strval = NULL,
+        .ival   = 0,
     };
 #undef pos1
 }

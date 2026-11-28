@@ -302,7 +302,7 @@ token_t ir_parse_entry(tokenizer_t *from) {
 // Parse a stack frame definition.
 token_t ir_parse_frame(tokenizer_t *from) {
     token_t const keyw = tkn_next(from);
-    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_var) {
+    if (keyw.type != TOKENTYPE_KEYWORD || keyw.subtype != IR_KEYW_frame) {
         cctx_diagnostic(from->cctx, keyw.pos, DIAG_ERR, "Expected `frame`");
         return ast_from_va(IR_AST_GARBAGE, 1, keyw);
     }
@@ -313,13 +313,13 @@ token_t ir_parse_frame(tokenizer_t *from) {
         return ast_from_va(IR_AST_GARBAGE, 1, ident);
     }
     token_t size = tkn_next(from);
-    if (ident.type != TOKENTYPE_ICONST) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected number");
+    if (size.type != TOKENTYPE_ICONST) {
+        cctx_diagnostic(from->cctx, size.pos, DIAG_ERR, "Expected number");
         return ast_from_va(IR_AST_GARBAGE, 2, ident, size);
     }
     token_t align = tkn_next(from);
-    if (ident.type != TOKENTYPE_ICONST) {
-        cctx_diagnostic(from->cctx, ident.pos, DIAG_ERR, "Expected number");
+    if (align.type != TOKENTYPE_ICONST) {
+        cctx_diagnostic(from->cctx, align.pos, DIAG_ERR, "Expected number");
         return ast_from_va(IR_AST_GARBAGE, 3, ident, size, align);
     }
     return ast_from_va(IR_AST_FRAME, 3, ident, size, align);
@@ -332,12 +332,13 @@ token_t ir_parse_bind(tokenizer_t *from) {
         cctx_diagnostic(from->cctx, peek.pos, DIAG_ERR, "Expected a local identifier");
         return ast_from_va(IR_AST_GARBAGE, 1, tkn_next(from));
     }
-    token_t peek2 = tkn_peek_n(from, 1);
-    if (peek2.type != TOKENTYPE_IDENT || peek2.subtype != IR_IDENT_LOCAL) {
-        cctx_diagnostic(from->cctx, peek2.pos, DIAG_ERR, "Expected a local identifier");
-        return ast_from_va(IR_AST_GARBAGE, 2, tkn_next(from), tkn_next(from));
+    token_t pred = tkn_next(from);
+    token_t bind = ir_parse_operand(from);
+    if (bind.type == TOKENTYPE_AST) {
+        cctx_diagnostic(from->cctx, bind.pos, DIAG_ERR, "Expected a variable or constant binding");
+        return ast_from_va(IR_AST_GARBAGE, 2, pred, bind);
     }
-    return ast_from_va(IR_AST_BIND, 2, tkn_next(from), tkn_next(from));
+    return ast_from_va(IR_AST_BIND, 2, pred, bind);
 }
 
 // Whether a token denotes the end of a list.

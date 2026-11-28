@@ -1,0 +1,16 @@
+
+function <foo>
+    entry %entry
+    var %a0 bool
+    var %v0 i32
+    arg %a0
+code %entry
+    branch (%if), %a0
+    jump (%else)
+code %if
+    jump (%exit)
+code %else
+    jump (%exit)
+code %exit
+    %v0 = comb %if i32'1, %else i32'-1
+    return %v0

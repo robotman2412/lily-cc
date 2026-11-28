@@ -21,6 +21,7 @@ typedef struct insn_proto insn_proto_t;
 // IR primitive types.
 // Must be before <stdbool.h> because it contains the identifier `bool`.
 typedef enum __attribute__((packed)) {
+#define IR_PRIM_FIRST     IR_PRIM_u8
 #define IR_PRIM_DEF(name) IR_PRIM_##name,
 #include "defs/ir_primitives.inc"
     IR_N_PRIM,

@@ -3,7 +3,7 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: MIT
 
-executable(
+lilycc_target = executable(
     'lilycc',
     'main.c',
     install: true,

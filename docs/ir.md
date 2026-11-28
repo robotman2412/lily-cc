@@ -119,14 +119,14 @@ function functor
     var %var1
 code %setup
     ...
-    %i = mov s32'0
+    %i = mov i32'0
     jump %cond
 code %loop
     ...
-    %i = add %i, s32'1
+    %i = add %i, i32'1
     jump %cond
 code %cond
-    %var1 = slt %i, s32'10
+    %var1 = slt %i, i32'10
     branch %loop, %var1
     jump %exit
 code %exit
@@ -445,6 +445,7 @@ typedef enum {
 See also: [Function argument](#struct-function-argument)
 
 # Instructions
+Unless otherwise specified, most instructions can accept an undefined operand, CPU register operand, variable operand or constant operand.
 
 ## Binary computation instructions
 Instructions taking two value operands and returning one value. They have no side-effects. Operands must have identical types.
@@ -483,22 +484,30 @@ Set if the first operand is not equal to the second operand. Returns a `bool`.
 Add both operands; returns the same type.
 
 ### Instruction: `sub`
-Subtract the first from the second operand; returns the same type.
+Subtract the second from the first operand; returns the same type.
 
 ### Instruction: `mul`
 Multiply the operands; returns the same type.
 
 ### Instruction: `divu`
-Signed division: divide the first operand by the second; returns the same type. Rounds down for integer types.
-
-### Instruction: `remu`
-Signed division: integer division remainder such that `a / b * b + remainder = a`; returns the same type.
-
-### Instruction: `divs`
 Unsigned division: divide the first operand by the second; returns the same type. Rounds down for integer types.
 
-### Instruction: `rems`
+Equivalent to the C `/` operator in an unsigned context.
+
+### Instruction: `remu`
 Unsigned division: integer division remainder such that `a / b * b + remainder = a`; returns the same type.
+
+Equivalent to the C `%` operator in an unsigned context.
+
+### Instruction: `divs`
+Signed division: divide the first operand by the second; returns the same type. Rounds down for integer types.
+
+Equivalent to the C `/` operator in a signed context.
+
+### Instruction: `rems`
+Signed division: integer division remainder such that `a / b * b + remainder = a`; returns the same type.
+
+Equivalent to the C `%` operator in a signed context.
 
 ### Instruction: `shl`
 Bitwise shift left; the result of shift overflow is **undefined**; returns the same type. Only legal on integer types.
@@ -543,7 +552,7 @@ Set if not equal to zero; opposite of `seqz` for integer data types and `bool`.
 Arithmetic negation of the operand; returns the same type.
 
 ### Instruction: `bneg`
-Negate all the bits in the bitwise representation of the operand; returns the same type.
+Negate all the bits in the bitwise representation of the operand; returns the same type. Only legal on integer types.
 
 ## Memory instructions
 
@@ -567,8 +576,12 @@ Like `jump`, but takes a second operand that determines whether to branch. The d
 ### Instruction: `call`
 Takes at least one operand: a memory reference. Any remaining operands are to be passed to the callee. They may either be a value or a struct operand. May optionally return one value or struct. The operands and return types specified here indicate the calling convention that will be used.
 
+This instruction may accept struct operands and may return struct values.
+
 ### Instruction: `return`
 Takes one optional operand: a value or struct. Returns from this function. Any instructions past this one are unreachable.
+
+This instruction may accept a struct operand.
 
 ## Intrinsics instructions
 
@@ -576,7 +589,7 @@ Takes one optional operand: a value or struct. Returns from this function. Any i
 Takes three operands: a memory reference (destination), another memory reference (source) and a value (size in bytes). Intrinsic that copies memory between two locations like `memcpy` would. May generate implicit call to `memcpy`.
 
 ### Instruction: `memset`
-Takes three operands: a memory reference (destination), a value (fill) and another value (size in bytes). Intrinsic that fills memory like `memset` would. The fill value must be of `u8` or `s8` type. May generate implicit call to `memset`.
+Takes three operands: a memory reference (destination), a value (fill) and another value (size in bytes). Intrinsic that fills memory like `memset` would. The fill value must be of `i8` type. May generate implicit call to `memset`.
 
 ### Instruction: `clobber`
 Marks all destination registers as clobbered. To be used by function call ABIs and inline assembly to tell the register allocator which registers are not usable.
@@ -615,7 +628,7 @@ There is a special literal syntax for undefined values: *type* `'?`. This tells 
 
 Boolean literals are the keywords `true` and `false` for values 1 and 0 respectively.
 
-Integer literals are written as *type* `'` *radix* *value*. The *value* can be prefixed with `-` for negative constants and spaced arbitrarily with `_`. If the *value* consists only of `_`, it is interpreted as 0.
+Integer literals are written as *type* `'` *radix* *value*. The *radix* can be prefixed with `-` for negative constants and spaced arbitrarily with `_`. If the *value* consists only of `_`, it is interpreted as 0.
 
 | Radix       | Spellings  |
 | :---------- | :--------- |
@@ -651,16 +664,37 @@ CPU register operands are written as `$` *abi-name*. The *abi-name* is the name 
 | Constant              | `i32'-3`               |
 | Undefined             | `bool'?`               |
 | Variable `%foo`       | `%foo`                 |
-| Memory reference      | `(u64 <foo> + i64'16)` |
+| Memory reference      | `(i64 <foo> + i64'16)` |
 | Struct passing        | `struct %.frame0`      |
 | Register named `s10`  | `$s10`                 |
 
 ### Phi-Node Bindings
-Combinator bindings are written as *predecessor* *operand*, for example `%.code0 u32'?` or `%.code1 %.var42`.
+Combinator bindings are written as *predecessor* *operand*, for example `%.code0 i32'?` or `%.code1 %.var42`.
 Such bindings may only be a constant, undefined, variable or register.
 
 ## Instructions
 Syntax: see *instruction* in [Phase Structure Grammar](#phase-structure-grammar)
+
+Some examples of various forms of instruction:
+```
+%.var70 = comb %.code0 %.var0, %.code1 i32'?
+%.var1 = seqz %.var0
+%.var2 = shrs %.var0, i32'12
+%.var3 = sub i32'0, %.var0
+%.var31 = remu %.var29, %.var30
+%addr = lea (<myglobal>)
+%.var9 = load (i8 3+%addr)
+%mem = call (<malloc>), i32'64
+store (i64 %mem+8), i64'-1
+call (<free>), %mem
+call (<foo>), struct %.frame0
+struct %.frame1 = call (<bar>)
+return
+return i32'1
+return struct %.frame2
+```
+
+*Note: It is very unlikely you'll need to manually write a phi-node, but we show an example of* `comb` *just in case you do.*
 
 ## Directives
 Directives define several objects and attributes in functions, such as function arguments and code blocks (also called basic blocks). Anything that is defined by a directive may be forward-referenced so long as the object in question is defined later in the same file.
@@ -708,8 +742,8 @@ Defines a new abstract stack frame denoted by *name* with the given *size* and *
 *assignment-list-opt*: *assignment-list* `=` <br>
 *assignment-list-opt*: (empty)
 
-*assignment-list*: *assignment-list* `,` *assignment*
-*assignment-list*: *assignment* <br>
+*assignment-list*: *assignment-list* `,` *assignment* <br>
+*assignment-list*: *assignment*
 
 *operand-list-opt*: *operand-list* <br>
 *operand-list-opt*: (empty)
@@ -725,9 +759,13 @@ Defines a new abstract stack frame denoted by *name* with the given *size* and *
 *directive*: `arg` *type* <br>
 *directive*: `var` *local-identifier* *type* <br>
 *directive*: `frame` *local-identifier* *constant-literal* *constant-literal* <br>
-*directive*: `code` *local-identifier* <br>
+*directive*: `code` *local-identifier*
 
 ---
+
+*assignment*: *local-identifier* <br>
+*assignment*: `struct` *local-identifier* <br>
+*assignment*: *cpu-register*
 
 *operand*: *constant-literal* <br>
 *operand*: *undefined-literal* <br>
@@ -791,16 +829,16 @@ Defines a new abstract stack frame denoted by *name* with the given *size* and *
 *numeric*: `0b` *binary-literal* <br>
 *numeric*: `0B` *binary-literal*
 
-*hexadecimal-literal*: *hexadecimal-literal* *hexadecimal-digit*
+*hexadecimal-literal*: *hexadecimal-literal* *hexadecimal-digit* <br>
 *hexadecimal-literal*: *hexadecimal-digit*
 
-*decimal-literal*: *decimal-literal* *decimal-digit*
+*decimal-literal*: *decimal-literal* *decimal-digit* <br>
 *decimal-literal*: *decimal-digit*
 
-*octal-literal*: *octal-literal* *octal-digit*
+*octal-literal*: *octal-literal* *octal-digit* <br>
 *octal-literal*: *octal-digit*
 
-*binary-literal*: *binary-literal* *binary-digit*
+*binary-literal*: *binary-literal* *binary-digit* <br>
 *binary-literal*: *binary-digit*
 
 *hexadecimal-digit*: One of `0`-`9`, `a`-`f`, `A`-`F` or `_`.
@@ -809,7 +847,7 @@ Defines a new abstract stack frame denoted by *name* with the given *size* and *
 
 *octal-digit*: One of `0`-`7` or `_`.
 
-*bit*: One of `0`, `1` or `_`.
+*binary-digit*: One of `0`, `1` or `_`.
 
 ## List of keywords
 

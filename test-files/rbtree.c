@@ -16,7 +16,6 @@ static inline rbtree_direction_t rbtree_direction(rbtree_node_t const *node) {
     return node == rb_get_parent_const(node)->right ? RB_RIGHT : RB_LEFT;
 }
 
-#if 0
 rbtree_node_t* rbtree_minimum(rbtree_node_t* node) {
     if (!node) return nullptr;
     while (node->left != nullptr)
@@ -24,6 +23,7 @@ rbtree_node_t* rbtree_minimum(rbtree_node_t* node) {
     return node;
 }
 
+#if 0
 rbtree_node_t* rbtree_maximum(rbtree_node_t* node) {
     if (!node) return nullptr;
     while (node->right != nullptr)

@@ -246,35 +246,36 @@ static void update_or_create_combinator(ir_code_t *code, ir_var_t *dest) {
         }
     }
 
-    ir_insn_t *expr   = lilycc_calloc(1, sizeof(ir_insn_t));
-    expr->type        = IR_INSN_COMBINATOR;
-    expr->code        = code;
-    expr->combinators = lilycc_calloc(1, code->pred.len * sizeof(ir_combinator_t));
-    expr->returns     = lilycc_malloc(sizeof(ir_retval_t));
-    expr->returns[0]  = IR_RETVAL_VAR(dest);
-    expr->returns_len = 1;
+    ir_insn_t *comb   = lilycc_calloc(1, sizeof(ir_insn_t));
+    comb->type        = IR_INSN_COMBINATOR;
+    comb->code        = code;
+    comb->combinators = lilycc_calloc(1, code->pred.len * sizeof(ir_combinator_t));
+    comb->returns     = lilycc_malloc(sizeof(ir_retval_t));
+    comb->returns[0]  = IR_RETVAL_VAR(dest);
+    comb->returns_len = 1;
 
-    expr->combinators_len = 0;
+    comb->combinators_len = 0;
     set_foreach(ir_code_t, pred, &code->pred) {
-        expr->combinators[expr->combinators_len++] = (ir_combinator_t){
-            .bind = IR_OPERAND_UNDEF(dest->prim_type),
+        comb->combinators[comb->combinators_len++] = (ir_combinator_t){
+            .bind = IR_OPERAND_VAR(dest),
             .pred = pred,
         };
     }
+    set_add(&dest->used_at, comb);
 
     if (existing) {
-        for (size_t i = 0; i < expr->combinators_len; i++) {
+        for (size_t i = 0; i < comb->combinators_len; i++) {
             for (size_t x = 0; x < existing->combinators_len; x++) {
-                if (existing->combinators[x].pred == expr->combinators[i].pred) {
-                    ir_insn_set_operand(expr, i, existing->combinators[x].bind);
+                if (existing->combinators[x].pred == comb->combinators[i].pred) {
+                    ir_insn_set_operand(comb, i, existing->combinators[x].bind);
                     break;
                 }
             }
         }
     }
 
-    set_add(&dest->assigned_at, expr);
-    dlist_prepend(&code->insns, &expr->node);
+    set_add(&dest->assigned_at, comb);
+    dlist_prepend(&code->insns, &comb->node);
 
     if (existing) {
         ir_insn_delete(existing);
@@ -371,12 +372,16 @@ static void replace_phi_vars(ir_code_t *pred, ir_code_t *code, set_t *from, ir_v
         } else if (insn->returns[0].type == IR_RETVAL_TYPE_VAR && set_contains(from, insn->returns[0].dest_var)) {
             for (size_t i = 0; i < insn->combinators_len; i++) {
                 if (insn->combinators[i].pred == pred) {
-                    ir_unmark_used(insn->combinators[i].bind, insn);
-                    set_add(&to->used_at, insn);
-                    insn->combinators[i].bind = IR_OPERAND_VAR(to);
+                    ir_insn_set_operand(insn, i, IR_OPERAND_VAR(to));
                 }
             }
-            return;
+        } else {
+            for (size_t i = 0; i < insn->combinators_len; i++) {
+                if (insn->combinators[i].bind.type == IR_OPERAND_TYPE_VAR
+                    && set_contains(from, insn->combinators[i].bind.var)) {
+                    ir_insn_set_operand(insn, i, IR_OPERAND_VAR(to));
+                }
+            }
         }
     }
 }
@@ -403,8 +408,10 @@ static void rename_assignments(ir_func_t *func, ir_code_t *code, ir_var_t *from,
             insn->returns[i].dest_var = to;
         }
     }
-    set_foreach(ir_code_t, succ, &code->succ) {
-        replace_phi_vars(code, succ, phi_from, to ?: from);
+    if (to) {
+        set_foreach(ir_code_t, succ, &code->succ) {
+            replace_phi_vars(code, succ, phi_from, to);
+        }
     }
     set_foreach(ir_code_t, succ, &code->succ) {
         rename_assignments(func, succ, from, to, phi_from);
@@ -470,10 +477,23 @@ void ir_func_recalc_flow(ir_func_t *func) {
     }
 }
 
+static bool name_in_use(ir_func_t *func, char const *name) {
+    return map_get(&func->code_by_name, name) || map_get(&func->var_by_name, name)
+           || map_get(&func->frame_by_name, name);
+}
+
+// Generate a new unique name given some prefix.
+static char *unique_name(ir_func_t *func, char const *prefix, size_t *counter) {
+    char name[64];
+    do {
+        snprintf(name, sizeof(name), "%s%zu", prefix, (*counter)++);
+    } while (name_in_use(func, name));
+    return lilycc_strdup(name);
+}
+
 // Check that a name isn't already in use.
 static void name_free_assert(ir_func_t *func, char *name) {
-    if (map_get(&func->code_by_name, name) || map_get(&func->var_by_name, name)
-        || map_get(&func->frame_by_name, name)) {
+    if (name_in_use(func, name)) {
         fprintf(stderr, "BUG: The name %%%s is already in use\n", name);
         abort();
     }
@@ -496,11 +516,7 @@ ir_frame_t *ir_frame_create(ir_func_t *func, uint64_t size, uint64_t align, char
     if (name) {
         frame->name = lilycc_strdup(name);
     } else {
-        char const *fmt = ".frame%zu";
-        size_t      len = snprintf(NULL, 0, fmt, func->frame_name_ctr);
-        frame->name     = lilycc_calloc(1, len + 1);
-        snprintf(frame->name, len + 1, fmt, func->frame_name_ctr);
-        func->frame_name_ctr++;
+        frame->name = unique_name(func, ".frame", &func->frame_name_ctr);
     }
     frame->node      = DLIST_NODE_EMPTY;
     frame->ref_at    = PTR_SET_EMPTY;
@@ -536,11 +552,7 @@ ir_var_t *ir_var_create(ir_func_t *func, ir_prim_t type, char const *name) {
     if (name) {
         var->name = lilycc_strdup(name);
     } else {
-        char const *fmt = ".var%zu";
-        size_t      len = snprintf(NULL, 0, fmt, func->var_name_ctr);
-        var->name       = lilycc_calloc(1, len + 1);
-        snprintf(var->name, len + 1, fmt, func->var_name_ctr);
-        func->var_name_ctr++;
+        var->name = unique_name(func, ".var", &func->var_name_ctr);
     }
     name_free_assert(func, var->name);
     var->prim_type      = type;
@@ -675,11 +687,7 @@ ir_code_t *ir_code_create_impl(ir_func_t *func, char const *name) {
     if (name) {
         code->name = lilycc_strdup(name);
     } else {
-        char const *fmt = ".code%zu";
-        size_t      len = snprintf(NULL, 0, fmt, func->code_name_ctr);
-        code->name      = lilycc_calloc(1, len + 1);
-        snprintf(code->name, len + 1, fmt, func->code_name_ctr);
-        func->code_name_ctr++;
+        code->name = unique_name(func, ".code", &func->code_name_ctr);
     }
     name_free_assert(func, code->name);
     map_set(&func->code_by_name, code->name, code);

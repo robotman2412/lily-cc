@@ -529,10 +529,12 @@ retry:
         ctx->pos = pos2;
 
         // Numeric constants.
-        ir_prim_t prim = kw.subtype - IR_KEYW_i8 + IR_PRIM_i8;
-        if (prim < 0 || prim >= IR_N_PRIM) {
+        ir_prim_t prim;
+        if (kw.subtype < IR_KEYW_i8 || kw.subtype >= IR_KEYW_i8 + (int)IR_N_PRIM /* NOLINT */) {
             prim = 0;
             cctx_diagnostic(ctx->cctx, kw.pos, DIAG_ERR, "Expected a type for numeric literal");
+        } else {
+            prim = kw.subtype - IR_KEYW_i8 + IR_PRIM_i8;
         }
         c = srcfile_getc(ctx->file, &ctx->pos);
         if (c == '?') {
@@ -570,9 +572,10 @@ retry:
             } else {
                 // Just a zero.
                 return (token_t){
-                    .type = TOKENTYPE_ICONST,
-                    .pos  = pos_between(pos0, ctx->pos),
-                    .ival = 0,
+                    .type    = TOKENTYPE_ICONST,
+                    .subtype = prim,
+                    .pos     = pos_between(pos0, ctx->pos),
+                    .ival    = 0,
                 };
             }
 

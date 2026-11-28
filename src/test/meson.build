@@ -28,6 +28,12 @@ harness_dep = declare_dependency(
 
 test_base_deps = [ util_dep, harness_dep ]
 
+test(
+    'main-inputs',
+    find_program('python3'),
+    args: [files('main_inputs.py'), lilycc_target],
+)
+
 
 
 test_components = {

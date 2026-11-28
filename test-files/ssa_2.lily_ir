@@ -1,0 +1,20 @@
+
+function <foo>
+    var %a i32
+    var %b i32
+    var %cond bool
+    arg %a
+    arg %b
+    entry %entry
+code %entry
+    jump (%check)
+code %loop
+    %b = add %b, i32'-1
+    %a = mul %a, %a
+    jump (%check)
+code %check
+    %cond = snez %b
+    branch (%loop), %cond
+    jump (%exit)
+code %exit
+    return %a

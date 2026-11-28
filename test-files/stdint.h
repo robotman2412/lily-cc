@@ -36,9 +36,9 @@ typedef long        intptr_t;
 #define INT128_MIN  (-170141183460469231731687303715884105727_x128 - 1)
 #define INT128_MAX  170141183460469231731687303715884105727_x128
 #elif defined __SIZEOF_INT128__
-#define UINT128_MAX ((__lily_u128) - 1)
-#define INT128_MIN  ((__lily_s128)1 << 127)
-#define INT128_MAX  (((__lily_s128)1 << 127) - 1)
+#define UINT128_MAX ((unsigned __int128)-1)
+#define INT128_MIN  ((__int128)1 << 127)
+#define INT128_MAX  (((__int128)1 << 127) - 1)
 #endif
 
 #define UINTPTR_MAX UINT64_MAX

@@ -24,6 +24,15 @@
 static bool optimize = false;
 static bool emit_ir  = false;
 static bool selected = false;
+static bool ssa      = false;
+
+typedef enum {
+    INPUT_AUTO,
+    INPUT_C,
+    INPUT_IR,
+} input_language_t;
+
+static input_language_t input_language = INPUT_AUTO;
 
 // The order here is also the execution order for explicitly selected passes.
 static struct {
@@ -43,12 +52,15 @@ static struct {
 static void print_help(char const *program) {
     printf(
         "Usage: %s [options] file...\n"
-        "Compile C source files to assembly on standard output.\n\n"
+        "Compile C source or Lily-CC IR files to assembly on standard output.\n\n"
         "Options:\n"
         "  -h, --help          Show this help menu and exit\n"
         "  -O, --optimize      Run the default ir_optimize pipeline\n"
         "      --passes=LIST   Run selected comma-separated passes until nothing changes\n"
         "      --emit-ir       Emit IR instead of assembly\n"
+        "      --ssa           Convert to SSA form\n"
+        "  -x, --input-language=LANG\n"
+        "                     Input language for all files: c, ir, or auto (default)\n"
         "      --              Treat remaining arguments as file names\n\n"
         "Available passes (execution order):\n",
         program
@@ -61,6 +73,7 @@ static void print_help(char const *program) {
         "The branches pass also enables dead-code, which it requires.\n"
         "--optimize and --passes cannot be combined.\n"
         "Without either option, no optimization passes are run.\n"
+        "Auto detects .ir and .lily_ir as IR; other files are treated as C.\n"
     );
 }
 
@@ -108,15 +121,25 @@ static void optimize_selected(ir_func_t *ir) {
     } while (changed);
 }
 
-static void compile2(char const *path) {
-    // Create requisite contexts.
-    cctx_t    *cctx = cctx_create();
-    srcfile_t *src  = srcfile_open(cctx, path);
-    if (!src) {
-        perror("Cannot open source file");
-        cctx_delete(cctx);
-        return;
+static void compile_func(ir_func_t *ir, backend_profile_t *profile) {
+    if (optimize) {
+        ir_optimize(ir);
+    } else if (selected) {
+        optimize_selected(ir);
+    } else if (ssa) {
+        ir_func_to_ssa(ir);
     }
+    printf("\n");
+    if (emit_ir) {
+        ir_func_serialize(ir, profile, stdout);
+    } else {
+        codegen(profile, ir);
+        asm_print_func(ir, profile, stdout);
+    }
+    ir_func_delete(ir);
+}
+
+static void compile_c(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) {
     c_compiler_t *cc = c_compiler_create(
         cctx,
         (c_options_t){
@@ -128,42 +151,73 @@ static void compile2(char const *path) {
             .size_type      = C_PRIM_ULONG,
         }
     );
-    tokenizer_t       *tctx    = c_tokenizer_create(cc, src, true);
-    c_parser_t        *pctx    = c_parser_create(cc, tctx);
-    backend_t const   *backend = backend_default();
-    backend_profile_t *profile = backend->create_profile();
-    backend->init_codegen(profile);
-
-    printf("// Compiling %s\n", path);
-
+    tokenizer_t      *tctx = c_tokenizer_create(cc, src, true);
+    c_parser_t       *pctx = c_parser_create(cc, tctx);
     // While not EOF, keep parsing and compiling stuff.
-    c_ast_def_list_t *ast = c_parse(pctx);
-    cir_trans_unit_t *tu  = c_compile(cc, ast);
+    c_ast_def_list_t *ast  = c_parse(pctx);
+    cir_trans_unit_t *tu   = c_compile(cc, ast);
 
     if (cctx->n_err == 0) {
         for (size_t i = 0; i < tu->units.len; i++) {
             if (tu->units.arr[i]->tag != CIR_UNIT_FUNC) {
                 continue;
             }
-            ir_func_t *ir = c_lower_func(cc, tu->units.arr[i]->func);
-            if (optimize) {
-                ir_optimize(ir);
-            } else if (selected) {
-                optimize_selected(ir);
-            }
-            if (emit_ir) {
-                printf("\n");
-                ir_func_serialize(ir, profile, stdout);
-            } else {
-                codegen(profile, ir);
-                printf("\n");
-                asm_print_func(ir, profile, stdout);
-            }
+            compile_func(c_lower_func(cc, tu->units.arr[i]->func), profile);
         }
     }
 
     c_ast_def_list_delete(ast);
     cir_trans_unit_delete(tu);
+    c_parser_delete(pctx);
+    c_compiler_delete(cc);
+}
+
+static void compile_ir(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) {
+    tokenizer_t *tctx = ir_tkn_create(src);
+    while (cctx->n_err == 0) {
+        // Skip blank lines, including those left after trailing comments.
+        while (tkn_peek(tctx).type == TOKENTYPE_EOL) {
+            tkn_delete(tkn_next(tctx));
+        }
+        if (tkn_peek(tctx).type == TOKENTYPE_EOF || cctx->n_err) {
+            break;
+        }
+        ir_func_t *ir = ir_func_deserialize(tctx);
+        if (!ir) {
+            break;
+        }
+        if (cctx->n_err == 0) {
+            compile_func(ir, profile);
+        } else {
+            ir_func_delete(ir);
+        }
+    }
+    tkn_ctx_delete(tctx);
+}
+
+static bool compile_file(char const *path) {
+    cctx_t    *cctx = cctx_create();
+    srcfile_t *src  = srcfile_open(cctx, path);
+    if (!src) {
+        perror(path);
+        cctx_delete(cctx);
+        return false;
+    }
+    backend_t const   *backend = backend_default();
+    backend_profile_t *profile = backend->create_profile();
+    backend->init_codegen(profile);
+
+    input_language_t language = input_language;
+    if (language == INPUT_AUTO) {
+        char const *ext = strrchr(path, '.');
+        language        = ext && (!strcmp(ext, ".ir") || !strcmp(ext, ".lily_ir")) ? INPUT_IR : INPUT_C;
+    }
+    printf("// Compiling %s\n", path);
+    if (language == INPUT_IR) {
+        compile_ir(cctx, src, profile);
+    } else {
+        compile_c(cctx, src, profile);
+    }
 
     // Print diagnostics.
     if (cctx->diagnostics.len) {
@@ -178,10 +232,10 @@ static void compile2(char const *path) {
     }
 
     // Clean up.
+    bool success = cctx->n_err == 0;
     backend->delete_profile(profile);
-    c_parser_delete(pctx);
-    c_compiler_delete(cc);
     cctx_delete(cctx);
+    return success;
 }
 
 int main(int argc, char **argv) {
@@ -190,10 +244,12 @@ int main(int argc, char **argv) {
         {"optimize", no_argument, NULL, 'O'},
         {"passes", required_argument, NULL, 'p'},
         {"emit-ir", no_argument, NULL, 'i'},
+        {"ssa", no_argument, NULL, 's'},
+        {"input-language", required_argument, NULL, 'x'},
         {NULL, 0, NULL, 0},
     };
     int option;
-    while ((option = getopt_long(argc, argv, "hOpi", options, NULL)) != -1) {
+    while ((option = getopt_long(argc, argv, "hOp:isx:", options, NULL)) != -1) {
         switch (option) {
             case 'h': print_help(argv[0]); return EXIT_SUCCESS;
             case 'O': optimize = true; break;
@@ -203,6 +259,19 @@ int main(int argc, char **argv) {
                     return EXIT_FAILURE;
                 }
                 selected = true;
+                break;
+            case 's': ssa = true; break;
+            case 'x':
+                if (!strcmp(optarg, "c")) {
+                    input_language = INPUT_C;
+                } else if (!strcmp(optarg, "ir")) {
+                    input_language = INPUT_IR;
+                } else if (!strcmp(optarg, "auto")) {
+                    input_language = INPUT_AUTO;
+                } else {
+                    fprintf(stderr, "Unknown input language: '%s' (expected c, ir, or auto)\n", optarg);
+                    return EXIT_FAILURE;
+                }
                 break;
             default: return EXIT_FAILURE;
         }
@@ -215,8 +284,9 @@ int main(int argc, char **argv) {
         fprintf(stderr, "No input files; use --help for usage\n");
         return EXIT_FAILURE;
     }
+    bool success = true;
     for (int i = optind; i < argc; i++) {
-        compile2(argv[i]);
+        success &= compile_file(argv[i]);
     }
-    return EXIT_SUCCESS;
+    return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

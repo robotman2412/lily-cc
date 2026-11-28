@@ -31,7 +31,7 @@
 
 // Serialize an IR constant.
 void ir_const_serialize(ir_const_t iconst, FILE *to) {
-    iconst = ir_trim_const(iconst, false);
+    iconst = ir_trim_const(iconst, true);
     if (iconst.prim_type == IR_PRIM_bool) {
         fputs(iconst.constl ? "true" : "false", to);
 
@@ -48,7 +48,7 @@ void ir_const_serialize(ir_const_t iconst, FILE *to) {
 
         // Print decimal representation.
         i128_t u_val;
-        if (!eqzero128(shr128u(iconst.const128, ir_prim_bits(iconst.prim_type) - 1))) {
+        if (cmp128s(iconst.const128, I128_ZERO) < 0) {
             // Negative number.
             u_val = neg128(iconst.const128);
             fputc('-', to);
@@ -232,7 +232,7 @@ void ir_func_serialize(ir_func_t const *func, backend_profile_t const *profile_o
     }
 
     dlist_foreach_node(ir_frame_t, frame, &func->frames_list) {
-        fprintf(to, "    frame %%%s u64'%" PRId64 " u64'%" PRId64 "\n", frame->name, frame->size, frame->align);
+        fprintf(to, "    frame %%%s i64'%" PRId64 " i64'%" PRId64 "\n", frame->name, frame->size, frame->align);
     }
 
     dlist_foreach_node(ir_code_t, code, &func->code_list) {
@@ -356,8 +356,55 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 }
             } break;
             case IR_AST_INSN: {
-                bool insn_ok     = true;
-                bool operands_ok = true;
+                bool insn_ok = true;
+
+                if (stmt->params[1].subtype == IR_KEYW_comb) {
+                    token_t const *rets = &stmt->params[0];
+                    token_t const *args = &stmt->params[2];
+                    ir_var_t      *dest = rets->params_len == 1 ? get_by_name(var, rets->params[0]) : NULL;
+                    if (!cur_code || !dest || (func->enforce_ssa && dest->assigned_at.len)) {
+                        cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Invalid combinator destination");
+                        has_errors = true;
+                        break;
+                    }
+                    ir_combinator_t *bindings = lilycc_calloc(args->params_len, sizeof(ir_combinator_t));
+                    for (size_t j = 0; j < args->params_len; j++) {
+                        token_t const *binding = &args->params[j];
+                        ir_code_t     *pred    = get_by_name(code, binding->params[0]);
+                        token_t const *value   = &binding->params[1];
+                        ir_operand_t   operand;
+                        if (value->type == TOKENTYPE_IDENT) {
+                            ir_var_t *var = get_by_name(var, *value);
+                            if (!var) {
+                                insn_ok = false;
+                                continue;
+                            }
+                            operand = IR_OPERAND_VAR(var);
+                        } else if (value->type == TOKENTYPE_KEYWORD) {
+                            operand = IR_OPERAND_CONST(IR_CONST_BOOL(value->subtype == IR_KEYW_true));
+                        } else if (value->type == TOKENTYPE_OTHER) {
+                            operand = IR_OPERAND_UNDEF(value->ival);
+                        } else {
+                            operand = IR_OPERAND_CONST(((ir_const_t){
+                                .prim_type = value->subtype,
+                                .constl    = value->ival,
+                                .consth    = value->ivalh,
+                            }));
+                        }
+                        if (!pred || ir_operand_prim(operand) != dest->prim_type) {
+                            cctx_diagnostic(from->cctx, binding->pos, DIAG_ERR, "Invalid combinator binding");
+                            insn_ok = false;
+                        } else {
+                            bindings[j] = (ir_combinator_t){.pred = pred, .bind = operand};
+                        }
+                    }
+                    if (insn_ok) {
+                        ir_add_combinator(IR_APPEND(cur_code), dest, args->params_len, bindings);
+                    } else {
+                        lilycc_free(bindings);
+                    }
+                    break;
+                }
 
                 // Find return vars.
                 size_t       returns_len = stmt->params[0].params_len;
@@ -374,18 +421,14 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 size_t        operands_len = stmt->params[2].params_len;
                 ir_operand_t *operands     = lilycc_calloc(operands_len, sizeof(ir_operand_t));
                 for (size_t i = 0; i < operands_len; i++) {
-                    if (stmt->params[1].subtype == IR_KEYW_comb) {
-                        fprintf(stderr, "TODO: Deserialize IR combinator\n");
-                        abort();
-                    }
                     token_t const *operand_ast = &stmt->params[2].params[i];
                     ir_operand_t  *operand     = &operands[i];
                     if (operand_ast->type == TOKENTYPE_IDENT) {
                         // Variable operand.
                         ir_var_t *var = get_by_name(var, *operand_ast);
                         if (!var) {
-                            insn_ok     = false;
-                            operands_ok = false;
+                            insn_ok = false;
+                            insn_ok = false;
                         }
                         operands[i] = IR_OPERAND_VAR(var);
 
@@ -439,10 +482,17 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                                 DIAG_ERR,
                                 "Variable, code, symbol or stack frame not found"
                             );
-                            insn_ok     = false;
-                            operands_ok = false;
+                            insn_ok = false;
+                            insn_ok = false;
                         }
 
+                    } else if (
+                        operand_ast->type == TOKENTYPE_KEYWORD
+                        && (operand_ast->subtype == IR_KEYW_true || operand_ast->subtype == IR_KEYW_false)
+                    ) {
+                        operands[i] = IR_OPERAND_CONST(IR_CONST_BOOL(operand_ast->subtype == IR_KEYW_true));
+                    } else if (operand_ast->type == TOKENTYPE_OTHER && operand_ast->subtype == IR_TKN_UNDEF) {
+                        operands[i] = IR_OPERAND_UNDEF(operand_ast->ival);
                     } else {
                         // Constant operand.
                         operands[i] = IR_OPERAND_CONST(((ir_const_t){
@@ -542,7 +592,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 }
 
                 // Assert instruction preconditions.
-                if (!operands_ok) {
+                if (!insn_ok) {
                     lilycc_free(operands);
                     lilycc_free(returns);
                     break;
@@ -805,11 +855,6 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from) {
                 if (insn_ok) {
                     switch (stmt->params[1].subtype) {
                         default: UNREACHABLE();
-
-                        case IR_KEYW_comb:
-                            fprintf(stderr, "TODO: Deserialize combinator instruction\n");
-                            abort();
-                            break;
 
                         case IR_KEYW_jump: ir_add_jump(IR_APPEND(cur_code), operands[0].mem.base_code); break;
 

@@ -11,7 +11,14 @@ build/src/main/lilycc --help
 build/src/main/lilycc -O input.c > output.S
 build/src/main/lilycc --optimize --emit-ir input.c > output.ir
 build/src/main/lilycc --passes=mem2reg,const-prop,unused-vars --emit-ir input.c > output.ir
+build/src/main/lilycc -O output.ir > output.S
+build/src/main/lilycc -x ir --passes=const-prop --emit-ir input.ir.ssa
 ```
+
+Input files ending in `.ir` or `.lily_ir` are read as Lily-CC IR, including files with multiple
+functions. Other files are read as C. Use `-x c`, `-x ir`, or `-x auto` (also available as
+`--input-language=LANG`) to set the input language for all files. C and IR inputs share the same
+optimization and output options; `--ssa` converts functions to SSA form.
 
 `-O` / `--optimize` runs the default `ir_optimize` pipeline. Alternatively, `--passes=LIST` selects
 passes to run in a loop until none of them changes the IR. Available passes, in execution order, are

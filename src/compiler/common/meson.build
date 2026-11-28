@@ -11,6 +11,7 @@ common_srcs = [
     'back/insn_proto.c',
     'front/compiler.c',
     'front/tokenizer.c',
+    'ir/ir_ast.c',
     'ir/ir_interpreter.c',
     'ir/ir_parser.c',
     'ir/ir_optimizer.c',

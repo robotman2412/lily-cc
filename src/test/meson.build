@@ -43,6 +43,7 @@ test_components = {
             'sanity-check',
             'arith128/mul128',
             'compiler/srcfile_ram',
+            'ir/ast',
             'ir/tokenize',
             'ir/deserialize',
             'ir/append',

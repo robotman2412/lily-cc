@@ -24,6 +24,7 @@
 
 #include <assert.h>
 #include <inttypes.h>
+#include <limits.h>
 #include <stdio.h>
 
 
@@ -90,8 +91,59 @@ cir_trans_unit_t *c_compile(c_compiler_t *cc, c_ast_def_list_t const *ast) {
 
 // Compile a static assertion unit.
 void c_compile_static_assert(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_static_assert_t *s_assert) {
-    fprintf(stderr, "TODO: c_compile_static_assert\n");
-    abort();
+    cir_expr_t *expr = c_compile_expr(cc, scope, s_assert->cond);
+    if (!expr) {
+        return;
+    }
+
+    char const *msg     = NULL;
+    int         msg_len = 0; // Must be int due to printf.
+    if (s_assert->message) {
+        if (s_assert->message->tag != C_AST_TAG_EXPR_SCONST) {
+            cctx_diagnostic(cc->cctx, expr->common.pos, DIAG_ERR, "Static assertion message must be a string literal");
+        } else {
+            msg = s_assert->message->expr_sconst->value.arr;
+            if (s_assert->message->expr_sconst->value.len > INT_MAX) {
+                msg_len = INT_MAX;
+            } else {
+                msg_len = (int)s_assert->message->expr_sconst->value.len;
+            }
+        }
+    }
+
+    if (expr->tag != CIR_EXPR_VALUE) {
+        cctx_diagnostic(cc->cctx, expr->common.pos, DIAG_ERR, "Static assertion requires constant expression");
+    } else {
+        cir_value_t const *value = expr->value;
+        switch (value->tag) {
+            case CIR_VALUE_TMPVAL:
+            case CIR_VALUE_SCOPE_VAL:
+                cctx_diagnostic(cc->cctx, expr->common.pos, DIAG_ERR, "Static assertion requires constant expression");
+                break;
+            case CIR_VALUE_CONST:
+                if (ir_calc1(IR_OP1_seqz, value->iconst->iconst).constl) {
+                    if (msg) {
+                        cctx_diagnostic(
+                            cc->cctx,
+                            expr->common.pos,
+                            DIAG_ERR,
+                            "Static assertion failed: %*s",
+                            msg_len,
+                            msg
+                        );
+                    } else {
+                        cctx_diagnostic(cc->cctx, expr->common.pos, DIAG_ERR, "Static assertion failed");
+                    }
+                }
+                break;
+            case CIR_VALUE_COMP_CONST:
+            case CIR_VALUE_COMP_VALUE:
+                cctx_diagnostic(cc->cctx, expr->common.pos, DIAG_ERR, "Static assertion requires scalar expression");
+                break;
+        }
+    }
+
+    cir_expr_delete(expr);
 }
 
 // Compile a declaration unit.

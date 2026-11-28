@@ -1831,7 +1831,9 @@ c_ast_stmt_t *c_parse_stmt(c_parser_t *ctx) {
     token_t peek  = tkn_peek(ctx->tkn_ctx);
     token_t peek2 = tkn_peek_n(ctx->tkn_ctx, 1);
 
-    if (peek.type == TOKENTYPE_IDENT && peek2.type == TOKENTYPE_OTHER && peek2.subtype == C_TKN_COLON) {
+    if (peek.type == TOKENTYPE_KEYWORD && peek.subtype == C_KEYW__Static_assert) {
+        return c_ast_stmt_create_def(c_parse_static_assert(ctx));
+    } else if (peek.type == TOKENTYPE_IDENT && peek2.type == TOKENTYPE_OTHER && peek2.subtype == C_TKN_COLON) {
         return c_parse_label(ctx);
     } else if (peek.type == TOKENTYPE_OTHER && peek.subtype == C_TKN_SEMIC) {
         // No-op statement.

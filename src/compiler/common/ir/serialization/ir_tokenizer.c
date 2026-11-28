@@ -227,9 +227,13 @@ static token_t ir_tkn_ident(tokenizer_t *ctx, pos_t start_pos, char first, bool 
             // End of identifier.
             break;
         }
-        uint8_t tmp = c;
-        array_lencap_insert_strong(&ptr, 1, &len, &cap, &tmp, len);
-        pos0 = pos1;
+        if (len == cap - 1) {
+            // Keep room for the terminating NUL, including at capacity boundaries.
+            cap *= 2;
+            ptr  = lilycc_realloc(ptr, cap);
+        }
+        ptr[len++] = (char)c;
+        pos0       = pos1;
     }
     ptr[len] = 0;
     ctx->pos = pos0;

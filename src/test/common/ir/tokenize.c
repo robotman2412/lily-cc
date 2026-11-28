@@ -11,7 +11,53 @@
 
 
 
+// Check identifier contents and termination around successive buffer capacities.
+static int identifier_boundaries() {
+    size_t const lengths[] = {1, 31, 32, 33, 63, 64, 65, 127, 128, 129};
+    struct {
+        char const    *prefix;
+        char const    *suffix;
+        ir_identtype_t kind;
+    } const forms[] = {
+        {"", "", IR_IDENT_BARE},
+        {"%", "", IR_IDENT_LOCAL},
+        {"<", ">", IR_IDENT_GLOBAL},
+        {"$", "", IR_IDENT_REG},
+    };
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(*lengths); i++) {
+        char name[130];
+        memset(name, 'n', lengths[i]);
+        name[lengths[i]] = 0;
+        for (size_t j = 0; j < sizeof(forms) / sizeof(*forms); j++) {
+            char source[160];
+            snprintf(source, sizeof(source), "%s%s%s\nvar\n", forms[j].prefix, name, forms[j].suffix);
+            cctx_t      *cctx = cctx_create();
+            srcfile_t   *file = srcfile_create(cctx, "identifier.lily_ir", source, strlen(source));
+            tokenizer_t *from = ir_tkn_create(file);
+            token_t      tkn  = tkn_next(from);
+            TEST_ASSERT(tkn.type == TOKENTYPE_IDENT);
+            TEST_ASSERT(tkn.subtype == (int)forms[j].kind);
+            TEST_EXPECT_UINT(tkn.strval_len, lengths[i]);
+            TEST_EXPECT_STR(tkn.strval, name);
+            TEST_EXPECT_INT(tkn.strval[lengths[i]], 0);
+            TEST_EXPECT_UINT((size_t)tkn.pos.len, strlen(forms[j].prefix) + lengths[i] + strlen(forms[j].suffix));
+            tkn_delete(tkn);
+            tkn = tkn_next(from);
+            TEST_ASSERT(tkn.type == TOKENTYPE_EOL);
+            tkn_delete(tkn);
+            tkn = tkn_next(from);
+            TEST_ASSERT(tkn.type == TOKENTYPE_KEYWORD && tkn.subtype == IR_KEYW_var);
+            tkn_delete(tkn);
+            TEST_EXPECT_UINT(cctx->n_err, 0u);
+            tkn_ctx_delete(from);
+            cctx_delete(cctx);
+        }
+    }
+    TEST_OK();
+}
+
 int main() {
+    TEST_RETRHOW(identifier_boundaries());
     // clang-format off
     char const src[] =
     "function var\n"

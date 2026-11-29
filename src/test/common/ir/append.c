@@ -24,6 +24,20 @@ int main() {
         (ir_operand_t){.type = IR_OPERAND_TYPE_VAR, .var = func->args[0].var}
     );
 
+    ir_operand_t operands[] = {IR_OPERAND_VAR(var1), IR_OPERAND_MEM(IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("symbol")))};
+    ir_insn_t   *marker     = ir_add_mark_used(IR_APPEND(cur), 2, operands);
+    TEST_ASSERT(marker->type == IR_INSN_MARK_USED);
+    TEST_EXPECT_UINT(marker->returns_len, 0u);
+    TEST_ASSERT(set_contains(&var1->used_at, marker));
+    TEST_EXPECT_STR(marker->operands[1].mem.base_sym, "symbol");
+    ir_insn_t *variadic = ir_add_mark_used_va(IR_APPEND(cur), 1, IR_OPERAND_VAR(var1));
+    TEST_ASSERT(variadic->type == IR_INSN_MARK_USED);
+    TEST_ASSERT(set_contains(&var1->used_at, variadic));
+    ir_insn_delete(marker);
+    ir_insn_delete(variadic);
+    TEST_EXPECT_UINT(var1->used_at.len, 0u);
+    ir_add_alloca(IR_APPEND(cur), IR_RETVAL_REG(0), IR_OPERAND_CONST(IR_CONST_U64(16)));
+
     ir_func_delete(func);
     TEST_OK();
 }

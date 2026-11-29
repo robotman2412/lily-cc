@@ -780,13 +780,13 @@ void ir_insn_delete(ir_insn_t *insn) {
         case IR_INSN_EXPR1:
         case IR_INSN_LEA:
         case IR_INSN_LOAD:
+        case IR_INSN_ALLOCA:
         case IR_INSN_COMBINATOR: assert(insn->returns_len == 1); break;
         case IR_INSN_JUMP:
         case IR_INSN_BRANCH:
         case IR_INSN_STORE:
         case IR_INSN_RETURN:
         case IR_INSN_MEMCPY:
-        case IR_INSN_ALLOCA:
         case IR_INSN_MEMSET:
         case IR_INSN_CALLFRAME_ENTER:
         case IR_INSN_CALLFRAME_EXIT:
@@ -1340,7 +1340,7 @@ ir_insn_t *ir_add_callframe_exit(ir_insnloc_t loc, ir_frame_t *frame) {
 // Add a variable usage marker.
 ir_insn_t *ir_add_mark_used(ir_insnloc_t loc, size_t operands_len, ir_operand_t const *operands) {
     ir_insn_t *insn = alloc_ir_insn(operands_len, 0);
-    insn->type      = IR_INSN_CLOBBER;
+    insn->type      = IR_INSN_MARK_USED;
     for (size_t i = 0; i < operands_len; i++) {
         insn->operands[i] = operands[i];
         ir_mark_used(insn->operands[i], insn);
@@ -1362,7 +1362,7 @@ ir_insn_t *ir_add_epilogue(ir_insnloc_t loc) {
 ir_insn_t *ir_add_mark_used_va(ir_insnloc_t loc, size_t operands_len, ...) {
     ir_insn_t *insn = alloc_ir_insn(operands_len, 0);
     va_list    l;
-    insn->type = IR_INSN_CLOBBER;
+    insn->type = IR_INSN_MARK_USED;
     va_start(l, operands_len);
     for (size_t i = 0; i < operands_len; i++) {
         insn->operands[i] = va_arg(l, ir_operand_t);

@@ -18,7 +18,7 @@
         IR_AST_STRUCT_DEF_##name(IR_AST_IMPL_FUNCBODY, IR_AST_IMPL_FUNCBODY_FIELD, IR_AST_IMPL_FUNCBODY_CHILD)
 #define IR_AST_IMPL_FUNCSIG(name, ...)                                                                                 \
     /* Construct a struct AST node. */                                                                                 \
-    ir_ast_##name##_t *ir_ast_##name##_create(pos_t pos __VA_ARGS__)
+    ir_ast_##name##_t *ir_ast_##name##_create(pos_t pos __VA_ARGS__) /* NOLINT */
 #define IR_AST_IMPL_FUNCSIG_FIELD(parent, type, name) , type name
 #define IR_AST_IMPL_FUNCSIG_CHILD(parent, type, name) IR_AST_IMPL_FUNCSIG_FIELD(parent, ir_ast_##type##_t *, name)
 #define IR_AST_IMPL_FUNCBODY(name, ...)                                                                                \
@@ -98,6 +98,16 @@ static void ppos_t(pos_t const *pos, int indent, FILE *to) {
 static void pir_prim_t(ir_prim_t const *value, int indent, FILE *to) {
     (void)indent;
     fprintf(to, "%s\n", *value == IR_N_PRIM ? "inferred" : ir_prim_name[*value]);
+}
+
+// ABI extension preference printing helper.
+static void pir_sign_t(ir_sign_t const *value, int indent, FILE *to) {
+    (void)indent;
+    switch (*value) {
+        case IR_SIGN_AGNOSTIC: fputs("agnostic\n", to); break;
+        case IR_SIGN_ZEROEXT: fputs("zeroext\n", to); break;
+        case IR_SIGN_SIGNEXT: fputs("signext\n", to); break;
+    }
 }
 
 // IR keyword printing helper.
@@ -235,6 +245,9 @@ static void delsize_t(size_t value) {
     (void)value;
 }
 static void delir_prim_t(ir_prim_t value) {
+    (void)value;
+}
+static void delir_sign_t(ir_sign_t value) {
     (void)value;
 }
 static void delir_keyw_t(ir_keyw_t value) {

@@ -28,6 +28,7 @@ IR_KEYW_DEF(ssa_function)
 IR_KEYW_DEF(code)
 IR_KEYW_DEF(var)
 IR_KEYW_DEF(arg)
+IR_KEYW_DEF(rettype)
 IR_KEYW_DEF(frame)
 IR_KEYW_DEF(entry)
 

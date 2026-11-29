@@ -83,6 +83,12 @@ void ir_const_serialize(ir_const_t iconst, FILE *to) {
 void ir_operand_serialize(
     ir_operand_t const *operand, backend_profile_t const *profile_opt, bool show_memop_type, FILE *to
 ) {
+    if (operand->sign == IR_SIGN_SIGNEXT) {
+        fputs("signext ", to);
+    } else if (operand->sign == IR_SIGN_ZEROEXT) {
+        fputs("zeroext ", to);
+    }
+
     if (operand->type == IR_OPERAND_TYPE_CONST) {
         ir_const_serialize(operand->iconst, to);
     } else if (operand->type == IR_OPERAND_TYPE_STRUCT) {
@@ -102,7 +108,7 @@ void ir_operand_serialize(
             case IR_MEMBASE_FRAME: fprintf(to, "%%%s", operand->mem.base_frame->name); break;
             case IR_MEMBASE_CODE: fprintf(to, "%%%s", operand->mem.base_code->name); break;
             case IR_MEMBASE_VAR: fprintf(to, "%%%s", operand->mem.base_var->name); break;
-            case IR_MEMBASE_REG: fputs(profile_opt->gpr_names[operand->mem.base_regno], to); break;
+            case IR_MEMBASE_REG: fprintf(to, "$%s", profile_opt->gpr_names[operand->mem.base_regno]); break;
         }
 
         // TODO: This implicitly assumes IR pointers to be 64-bit, but that information doesn't exist yet.
@@ -176,7 +182,7 @@ void ir_insn_serialize(ir_insn_t const *insn, backend_profile_t const *profile_o
             if (i) {
                 fputs(", ", to);
             }
-            printf("%%%s ", insn->combinators[i].pred->name);
+            fprintf(to, "%%%s ", insn->combinators[i].pred->name);
             ir_operand_serialize(&insn->combinators[i].bind, profile_opt, true, to);
         }
     } else {
@@ -217,6 +223,27 @@ void ir_func_serialize(ir_func_t const *func, backend_profile_t const *profile_o
     }
     fprintf(to, "function <%s>\n    entry %%%s\n", func->name, func->entry->name);
 
+    switch (func->rettype.type) {
+        case IR_FUNCRET_NONE: break;
+        case IR_FUNCRET_PRIM:
+            fputs("    rettype ", to);
+            switch (func->rettype.sign) {
+                case IR_SIGN_AGNOSTIC: break;
+                case IR_SIGN_ZEROEXT: fputs("zeroext ", to); break;
+                case IR_SIGN_SIGNEXT: fputs("signext ", to); break;
+            }
+            fprintf(to, "%s\n", ir_prim_name[func->rettype.prim_type]);
+            break;
+        case IR_FUNCRET_STRUCT:
+            fprintf(
+                to,
+                "    rettype struct i64'%" PRIu64 " i64'%" PRIu64 "\n",
+                func->rettype.struct_type.size,
+                func->rettype.struct_type.align
+            );
+            break;
+    }
+
     ir_var_t *var = (ir_var_t *)func->vars_list.head;
     while (var) {
         fprintf(to, "    var %%%s %s\n", var->name, ir_prim_name[var->prim_type]);
@@ -242,6 +269,67 @@ void ir_func_serialize(ir_func_t const *func, backend_profile_t const *profile_o
 
 
 
+// Resolve a layout without truncating constants or reaching library assertions.
+static bool ir_ast_resolve_layout(
+    tokenizer_t             *from,
+    ir_ast_constant_t const *size,
+    ir_ast_constant_t const *align,
+    uint64_t                *size_out,
+    uint64_t                *align_out
+) {
+    if (size->value.consth) {
+        cctx_diagnostic(from->cctx, size->pos, DIAG_ERR, "Size must be a nonnegative 64-bit value");
+        return false;
+    }
+    if (align->value.consth) {
+        cctx_diagnostic(from->cctx, align->pos, DIAG_ERR, "Alignment must be a nonnegative 64-bit value");
+        return false;
+    }
+    uint64_t size_value  = size->value.constl;
+    uint64_t align_value = align->value.constl;
+    if (!align_value || (align_value & (align_value - 1))) {
+        cctx_diagnostic(from->cctx, align->pos, DIAG_ERR, "Alignment must be a nonzero power of two");
+        return false;
+    }
+    if (size_value & (align_value - 1)) {
+        cctx_diagnostic(from->cctx, size->pos, DIAG_ERR, "Size must be a multiple of alignment");
+        return false;
+    }
+    *size_out  = size_value;
+    *align_out = align_value;
+    return true;
+}
+
+static bool ir_ast_resolve_rettype(tokenizer_t *from, ir_ast_rettype_t const *ast, ir_funcret_t *value) {
+    switch (ast->tag) {
+        case IR_AST_TAG_RETTYPE_PRIM: {
+            ir_ast_rettype_prim_t const *prim = ast->rettype_prim;
+            if (prim->sign != IR_SIGN_AGNOSTIC && !ir_prim_is_integer_or_bool(prim->type)) {
+                cctx_diagnostic(
+                    from->cctx,
+                    prim->sign_pos,
+                    DIAG_ERR,
+                    "Return extension requires an integer or bool type"
+                );
+                return false;
+            }
+            *value = (ir_funcret_t){.type = IR_FUNCRET_PRIM, .prim_type = prim->type, .sign = prim->sign};
+            return true;
+        }
+        case IR_AST_TAG_RETTYPE_STRUCT: {
+            uint64_t                    size, align;
+            ir_ast_struct_type_t const *layout = ast->rettype_struct;
+            if (!ir_ast_resolve_layout(from, layout->size, layout->align, &size, &align)) {
+                return false;
+            }
+            *value = (ir_funcret_t){.type = IR_FUNCRET_STRUCT, .struct_type = {.size = size, .align = align}};
+            return true;
+        }
+        case IR_AST_TAG_RETTYPE_GARBAGE: return false;
+    }
+    UNREACHABLE();
+}
+
 // Resolve a typed AST name without retaining pointers into the AST.
 static void *ir_ast_lookup(tokenizer_t *from, map_t const *map, ir_ast_ident_t const *name, char const *kind) {
     void *value = map_get(map, name->name);
@@ -249,6 +337,43 @@ static void *ir_ast_lookup(tokenizer_t *from, map_t const *map, ir_ast_ident_t c
         cctx_diagnostic(from->cctx, name->pos, DIAG_ERR, "%s %%%s not found", kind, name->name);
     }
     return value;
+}
+
+static bool
+    ir_ast_resolve_argoperand(tokenizer_t *from, ir_func_t *func, ir_ast_argoperand_t const *ast, ir_funcarg_t *value) {
+    switch (ast->tag) {
+        case IR_AST_TAG_ARGOPERAND_IDENT: {
+            ir_var_t *var = ir_ast_lookup(from, &func->var_by_name, ast->argoperand_ident, "Variable");
+            if (!var) {
+                return false;
+            }
+            if (var->arg_index >= 0) {
+                cctx_diagnostic(from->cctx, ast->pos, DIAG_ERR, "Duplicate argument");
+                return false;
+            }
+            var->arg_index = (ptrdiff_t)func->args_len;
+            *value         = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_VAR, .var = var};
+            return true;
+        }
+        case IR_AST_TAG_ARGOPERAND_STRUCT: {
+            ir_frame_t *frame = ir_ast_lookup(from, &func->frame_by_name, ast->argoperand_struct->frame, "Stack frame");
+            if (!frame) {
+                return false;
+            }
+            if (frame->arg_index >= 0) {
+                cctx_diagnostic(from->cctx, ast->pos, DIAG_ERR, "Duplicate argument");
+                return false;
+            }
+            frame->arg_index = (ptrdiff_t)func->args_len;
+            *value           = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_STRUCT, .struct_frame = frame};
+            return true;
+        }
+        case IR_AST_TAG_ARGOPERAND_IGNORED:
+            *value = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_IGNORED, .ignored_prim = ast->argoperand_ignored};
+            return true;
+        case IR_AST_TAG_ARGOPERAND_GARBAGE: return false;
+    }
+    UNREACHABLE();
 }
 
 static bool ir_ast_resolve_retval(tokenizer_t *from, ir_func_t *func, ir_ast_retval_t const *ast, ir_retval_t *value) {
@@ -272,46 +397,74 @@ static bool ir_ast_resolve_retval(tokenizer_t *from, ir_func_t *func, ir_ast_ret
     UNREACHABLE();
 }
 
-static bool
-    ir_ast_resolve_operand(tokenizer_t *from, ir_func_t *func, ir_ast_operand_t const *ast, ir_operand_t *value) {
+static bool ir_ast_resolve_operand_value(
+    tokenizer_t *from, ir_func_t *func, ir_ast_operand_value_t const *ast, ir_operand_t *value
+) {
     switch (ast->tag) {
         case IR_AST_TAG_OPERAND_IDENT:
-            *value = IR_OPERAND_VAR(ir_ast_lookup(from, &func->var_by_name, ast->operand_ident, "Variable"));
+            *value = IR_OPERAND_VAR(ir_ast_lookup(from, &func->var_by_name, ast->operand_value_ident, "Variable"));
             return value->var != NULL;
-        case IR_AST_TAG_OPERAND_CONSTANT: *value = IR_OPERAND_CONST(ast->operand_constant->value); return true;
-        case IR_AST_TAG_OPERAND_UNDEF: *value = IR_OPERAND_UNDEF(ast->operand_undef); return true;
-        case IR_AST_TAG_OPERAND_REG: *value = IR_OPERAND_REG(ast->operand_regno); return true;
+        case IR_AST_TAG_OPERAND_CONSTANT: *value = IR_OPERAND_CONST(ast->operand_value_constant->value); return true;
+        case IR_AST_TAG_OPERAND_UNDEF: *value = IR_OPERAND_UNDEF(ast->operand_value_undef); return true;
+        case IR_AST_TAG_OPERAND_REG: *value = IR_OPERAND_REG(ast->operand_value_regno); return true;
         case IR_AST_TAG_OPERAND_STRUCT:
             *value = IR_OPERAND_STRUCT(
-                ir_ast_lookup(from, &func->frame_by_name, ast->operand_struct->frame, "Stack frame")
+                ir_ast_lookup(from, &func->frame_by_name, ast->operand_value_struct->frame, "Stack frame")
             );
             return value->struct_frame != NULL;
         case IR_AST_TAG_OPERAND_MEM: {
-            ir_ast_memoperand_t const *mem = ast->operand_mem;
+            ir_ast_memoperand_t const *mem = ast->operand_value_mem;
             *value                         = IR_OPERAND_MEM(((ir_memref_t){.data_type = mem->type}));
-            uint64_t offset                = mem->offset ? mem->offset->value.constl : 0;
-            value->mem.offset              = mem->subtract ? (int64_t)(0 - offset) : (int64_t)offset;
-            ir_ast_ident_t const *base     = mem->base;
+            if (mem->offset) {
+                ir_const_t offset = mem->offset->value;
+                if (offset.consth != 0 && !(offset.consth == UINT64_MAX && (offset.constl >> 63))) {
+                    cctx_diagnostic(from->cctx, mem->offset->pos, DIAG_ERR, "Memory offset does not fit in 64 bits");
+                    return false;
+                }
+            }
+            uint64_t offset              = mem->offset ? mem->offset->value.constl : 0;
+            value->mem.offset            = mem->subtract ? (int64_t)(0 - offset) : (int64_t)offset;
+            ir_ast_membase_t const *base = mem->base;
             if (!base) {
                 value->mem.base_type = IR_MEMBASE_ABS;
-            } else if (base->kind == IR_IDENT_GLOBAL) {
-                // Instruction constructors copy symbol names.
-                value->mem.base_type = IR_MEMBASE_SYM;
-                value->mem.base_sym  = base->name;
-            } else if ((value->mem.base_code = map_get(&func->code_by_name, base->name))) {
-                value->mem.base_type = IR_MEMBASE_CODE;
-            } else if ((value->mem.base_frame = map_get(&func->frame_by_name, base->name))) {
-                value->mem.base_type = IR_MEMBASE_FRAME;
-            } else if ((value->mem.base_var = map_get(&func->var_by_name, base->name))) {
-                value->mem.base_type = IR_MEMBASE_VAR;
+            } else if (base->tag == IR_AST_TAG_MEMBASE_REG) {
+                if (base->membase_regno > (regno_t)-1) {
+                    cctx_diagnostic(from->cctx, base->pos, DIAG_ERR, "Register index is too large for IR");
+                    return false;
+                }
+                value->mem.base_type  = IR_MEMBASE_REG;
+                value->mem.base_regno = base->membase_regno;
+            } else if (base->tag == IR_AST_TAG_MEMBASE_IDENT) {
+                ir_ast_ident_t const *name = base->membase_ident;
+                if (name->kind == IR_IDENT_GLOBAL) {
+                    // Instruction constructors copy symbol names.
+                    value->mem.base_type = IR_MEMBASE_SYM;
+                    value->mem.base_sym  = name->name;
+                } else {
+                    ir_code_t  *code  = map_get(&func->code_by_name, name->name);
+                    ir_frame_t *frame = map_get(&func->frame_by_name, name->name);
+                    ir_var_t   *var   = map_get(&func->var_by_name, name->name);
+                    if (code) {
+                        value->mem.base_type = IR_MEMBASE_CODE;
+                        value->mem.base_code = code;
+                    } else if (frame) {
+                        value->mem.base_type  = IR_MEMBASE_FRAME;
+                        value->mem.base_frame = frame;
+                    } else if (var) {
+                        value->mem.base_type = IR_MEMBASE_VAR;
+                        value->mem.base_var  = var;
+                    } else {
+                        cctx_diagnostic(
+                            from->cctx,
+                            name->pos,
+                            DIAG_ERR,
+                            "Variable, code or stack frame %%%s not found",
+                            name->name
+                        );
+                        return false;
+                    }
+                }
             } else {
-                cctx_diagnostic(
-                    from->cctx,
-                    base->pos,
-                    DIAG_ERR,
-                    "Variable, code or stack frame %%%s not found",
-                    base->name
-                );
                 return false;
             }
             return true;
@@ -319,6 +472,15 @@ static bool
         case IR_AST_TAG_OPERAND_GARBAGE: return false;
     }
     UNREACHABLE();
+}
+
+static bool
+    ir_ast_resolve_operand(tokenizer_t *from, ir_func_t *func, ir_ast_operand_t const *ast, ir_operand_t *value) {
+    if (!ir_ast_resolve_operand_value(from, func, ast->value, value)) {
+        return false;
+    }
+    value->sign = ast->sign;
+    return true;
 }
 
 // Deserialize a single IR function from the file.
@@ -333,6 +495,7 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profi
     func->enforce_ssa = ast->is_ssa;
     bool  has_entry   = false;
     bool  has_errors  = false;
+    bool  has_rettype = false;
     set_t taken_names = STR_SET_EMPTY;
 #define claim_name(ident)                                                                                              \
     if (!set_add(&taken_names, (ident)->name)) {                                                                       \
@@ -360,11 +523,23 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profi
             }
             case IR_AST_TAG_STMT_FRAME: {
                 ir_ast_frame_t const *frame = stmt->stmt_frame;
+                uint64_t              size, align;
+                if (!ir_ast_resolve_layout(from, frame->size, frame->align, &size, &align)) {
+                    break;
+                }
                 claim_name(frame->name) {
-                    ir_frame_create(func, frame->size->value.constl, frame->align->value.constl, frame->name->name);
+                    ir_frame_create(func, size, align, frame->name->name);
                 }
                 break;
             }
+            case IR_AST_TAG_STMT_RETTYPE:
+                if (has_rettype) {
+                    cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Function may only have one return type");
+                } else {
+                    has_rettype  = true;
+                    has_errors  |= !ir_ast_resolve_rettype(from, stmt->stmt_rettype, &func->rettype);
+                }
+                break;
             default: break;
         }
     }
@@ -377,29 +552,17 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profi
         ir_ast_stmt_t const *stmt = ast->stmts->items.arr[i];
         switch (stmt->tag) {
             case IR_AST_TAG_STMT_VAR:
+            case IR_AST_TAG_STMT_RETTYPE:
             case IR_AST_TAG_STMT_FRAME: break;
             case IR_AST_TAG_STMT_GARBAGE: has_errors = true; break;
             case IR_AST_TAG_STMT_CODE: cur_code = map_get(&func->code_by_name, stmt->stmt_code->name->name); break;
             case IR_AST_TAG_STMT_ARG: {
-                ir_retval_t dest;
-                if (!ir_ast_resolve_retval(from, func, stmt->stmt_arg->value, &dest)) {
-                    break;
-                }
                 ir_funcarg_t arg;
-                if (dest.type == IR_RETVAL_TYPE_STRUCT) {
-                    arg = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_STRUCT, .struct_frame = dest.dest_struct};
-                } else if (dest.type == IR_RETVAL_TYPE_VAR) {
-                    if (dest.dest_var->arg_index >= 0) {
-                        cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Duplicate argument");
-                        break;
-                    }
-                    dest.dest_var->arg_index = (ptrdiff_t)func->args_len;
-                    arg                      = (ir_funcarg_t){.arg_type = IR_FUNCARG_TYPE_VAR, .var = dest.dest_var};
+                if (ir_ast_resolve_argoperand(from, func, stmt->stmt_arg->value, &arg)) {
+                    array_len_insert_strong(&func->args, sizeof(ir_funcarg_t), &func->args_len, &arg, func->args_len);
                 } else {
-                    cctx_diagnostic(from->cctx, stmt->pos, DIAG_ERR, "Function argument must be a variable or struct");
-                    break;
+                    has_errors = true;
                 }
-                array_len_insert_strong(&func->args, sizeof(ir_funcarg_t), &func->args_len, &arg, func->args_len);
                 break;
             }
             case IR_AST_TAG_STMT_ENTRY:
@@ -669,12 +832,14 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profi
 
                     case IR_KEYW_memset:
                         // Second operand must be i8.
-                        if (ir_operand_prim(operands[2]) != IR_PRIM_i8) {
+                        if (operands[1].type == IR_OPERAND_TYPE_MEM || operands[1].type == IR_OPERAND_TYPE_STRUCT
+                            || (operands[1].type != IR_OPERAND_TYPE_REG
+                                && ir_operand_prim(operands[1]) != IR_PRIM_i8)) {
                             cctx_diagnostic(
                                 from->cctx,
-                                insn->operands->items.arr[2]->pos,
+                                insn->operands->items.arr[1]->pos,
                                 DIAG_ERR,
-                                "Operand must be of u8 or s8 type"
+                                "Fill operand must be i8"
                             );
                             insn_ok = false;
                         }
@@ -694,7 +859,9 @@ ir_func_t *ir_func_deserialize(tokenizer_t *from, backend_profile_t const *profi
 
                     operand1_mem:
                         // Third operand must be of integer type.
-                        if (!ir_prim_is_integer(ir_operand_prim(operands[2]))) {
+                        if (operands[2].type == IR_OPERAND_TYPE_MEM || operands[2].type == IR_OPERAND_TYPE_STRUCT
+                            || (operands[2].type != IR_OPERAND_TYPE_REG
+                                && !ir_prim_is_integer(ir_operand_prim(operands[2])))) {
                             cctx_diagnostic(
                                 from->cctx,
                                 insn->operands->items.arr[2]->pos,

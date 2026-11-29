@@ -69,6 +69,13 @@ IR_AST_STRUCT_DEF(constant, \
 )
 IR_AST_META_STRUCT_DEF(constant)
 
+// A named or CPU-register memory base. Absolute addresses have no base node.
+IR_AST_UNION_DEF(membase,
+    IR_AST_UNION_CHILD(membase, ident, ident, MEMBASE_IDENT)
+    IR_AST_UNION_FIELD(membase, size_t, regno, MEMBASE_REG)
+    IR_AST_UNION_CHILD(membase, garbage, garbage, MEMBASE_GARBAGE)
+)
+
 #define IR_AST_STRUCT_DEF_memoperand(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
 /* Memory operand: optional type, optional base, and optional signed offset. */ \
 IR_AST_STRUCT_DEF(memoperand, \
@@ -76,8 +83,8 @@ IR_AST_STRUCT_DEF(memoperand, \
     IR_AST_STRUCT_FIELD(memoperand, ir_prim_t, type) \
     /* Type position, zero when omitted. */ \
     IR_AST_STRUCT_FIELD(memoperand, pos_t, type_pos) \
-    /* Local/global base name, or NULL for an absolute address. */ \
-    IR_AST_STRUCT_CHILD(memoperand, ident, base) \
+    /* Named or register base, or NULL for an absolute address. */ \
+    IR_AST_STRUCT_CHILD(memoperand, membase, base) \
     /* Offset literal, or NULL for zero. */ \
     IR_AST_STRUCT_CHILD(memoperand, constant, offset) \
     /* Subtract the offset instead of adding it. */ \
@@ -95,19 +102,26 @@ IR_AST_STRUCT_DEF(struct, \
 )
 IR_AST_META_STRUCT_DEF(struct)
 
-IR_AST_UNION_DEF(operand,
-    IR_AST_UNION_CHILD(operand, ident, ident, OPERAND_IDENT)
-    IR_AST_UNION_FIELD(operand, size_t, regno, OPERAND_REG)
-    IR_AST_UNION_CHILD(operand, constant, constant, OPERAND_CONSTANT)
-    IR_AST_UNION_FIELD(operand, ir_prim_t, undef, OPERAND_UNDEF)
-    IR_AST_UNION_CHILD(operand, memoperand, mem, OPERAND_MEM)
-    IR_AST_UNION_CHILD(operand, struct, struct, OPERAND_STRUCT)
-    IR_AST_UNION_CHILD(operand, garbage, garbage, OPERAND_GARBAGE)
+#define IR_AST_STRUCT_DEF_operand(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
+IR_AST_STRUCT_DEF(operand, \
+    IR_AST_STRUCT_FIELD(operand, ir_sign_t, sign) \
+    IR_AST_STRUCT_CHILD(operand, operand_value, value) \
+)
+IR_AST_META_STRUCT_DEF(operand)
+
+IR_AST_UNION_DEF(operand_value,
+    IR_AST_UNION_CHILD(operand_value, ident, ident, OPERAND_IDENT)
+    IR_AST_UNION_FIELD(operand_value, size_t, regno, OPERAND_REG)
+    IR_AST_UNION_CHILD(operand_value, constant, constant, OPERAND_CONSTANT)
+    IR_AST_UNION_FIELD(operand_value, ir_prim_t, undef, OPERAND_UNDEF)
+    IR_AST_UNION_CHILD(operand_value, memoperand, mem, OPERAND_MEM)
+    IR_AST_UNION_CHILD(operand_value, struct, struct, OPERAND_STRUCT)
+    IR_AST_UNION_CHILD(operand_value, garbage, garbage, OPERAND_GARBAGE)
 )
 
 IR_AST_LIST_DEF(operand)
 
-// An instruction return destination or function argument destination.
+// An instruction return destination.
 IR_AST_UNION_DEF(retval,
     IR_AST_UNION_CHILD(retval, ident, ident, RETVAL_IDENT)
     IR_AST_UNION_FIELD(retval, size_t, regno, RETVAL_REG)
@@ -165,13 +179,47 @@ IR_AST_STRUCT_DEF(code, \
 )
 IR_AST_META_STRUCT_DEF(code)
 
+// Operand of an arg directive; distinct from instruction operands and return destinations.
+IR_AST_UNION_DEF(argoperand,
+    IR_AST_UNION_CHILD(argoperand, ident, ident, ARGOPERAND_IDENT)
+    IR_AST_UNION_CHILD(argoperand, struct, struct, ARGOPERAND_STRUCT)
+    IR_AST_UNION_FIELD(argoperand, ir_prim_t, ignored, ARGOPERAND_IGNORED)
+    IR_AST_UNION_CHILD(argoperand, garbage, garbage, ARGOPERAND_GARBAGE)
+)
+
 #define IR_AST_STRUCT_DEF_arg(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
 /* Function argument definition. */ \
 IR_AST_STRUCT_DEF(arg, \
-    /* Variable or struct destination receiving the argument. */ \
-    IR_AST_STRUCT_CHILD(arg, retval, value) \
+    /* Variable, struct frame, or ignored primitive argument. */ \
+    IR_AST_STRUCT_CHILD(arg, argoperand, value) \
 )
 IR_AST_META_STRUCT_DEF(arg)
+
+#define IR_AST_STRUCT_DEF_rettype_prim(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
+/* Primitive function return type and ABI extension preference. */ \
+IR_AST_STRUCT_DEF(rettype_prim, \
+    IR_AST_STRUCT_FIELD(rettype_prim, ir_prim_t, type) \
+    IR_AST_STRUCT_FIELD(rettype_prim, pos_t, type_pos) \
+    IR_AST_STRUCT_FIELD(rettype_prim, ir_sign_t, sign) \
+    /* Zero position when the extension preference is omitted. */ \
+    IR_AST_STRUCT_FIELD(rettype_prim, pos_t, sign_pos) \
+)
+IR_AST_META_STRUCT_DEF(rettype_prim)
+
+#define IR_AST_STRUCT_DEF_struct_type(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
+/* Struct layout used by a function return declaration. */ \
+IR_AST_STRUCT_DEF(struct_type, \
+    IR_AST_STRUCT_CHILD(struct_type, constant, size) \
+    IR_AST_STRUCT_CHILD(struct_type, constant, align) \
+)
+IR_AST_META_STRUCT_DEF(struct_type)
+
+// Function return declaration; distinct from instruction return destinations.
+IR_AST_UNION_DEF(rettype,
+    IR_AST_UNION_CHILD(rettype, rettype_prim, prim, RETTYPE_PRIM)
+    IR_AST_UNION_CHILD(rettype, struct_type, struct, RETTYPE_STRUCT)
+    IR_AST_UNION_CHILD(rettype, garbage, garbage, RETTYPE_GARBAGE)
+)
 
 #define IR_AST_STRUCT_DEF_entry(IR_AST_STRUCT_DEF, IR_AST_STRUCT_FIELD, IR_AST_STRUCT_CHILD) \
 /* Entrypoint definition. */ \
@@ -198,6 +246,7 @@ IR_AST_UNION_DEF(stmt,
     IR_AST_UNION_CHILD(stmt, var, var, STMT_VAR)
     IR_AST_UNION_CHILD(stmt, code, code, STMT_CODE)
     IR_AST_UNION_CHILD(stmt, arg, arg, STMT_ARG)
+    IR_AST_UNION_CHILD(stmt, rettype, rettype, STMT_RETTYPE)
     IR_AST_UNION_CHILD(stmt, entry, entry, STMT_ENTRY)
     IR_AST_UNION_CHILD(stmt, frame, frame, STMT_FRAME)
     IR_AST_UNION_CHILD(stmt, garbage, garbage, STMT_GARBAGE)

@@ -56,7 +56,165 @@ static int identifier_boundaries() {
     TEST_OK();
 }
 
+// Positive i128 literals use the full unsigned bit-pattern range.
+static int integer_literal_boundaries() {
+    struct {
+        char const *text;
+        uint64_t    hi, lo;
+        bool        warning;
+        char const *warning_hex;
+    } const cases[] = {
+        {"i128'0", 0, 0, false, NULL},
+        {"i128'1", 0, 1, false, NULL},
+        {"i128'18446744073709551615", 0, UINT64_MAX, false, NULL},
+        {"i128'18446744073709551616", 1, 0, false, NULL},
+        {"i128'170141183460469231731687303715884105727", INT64_MAX, UINT64_MAX, false, NULL},
+        {"i128'170141183460469231731687303715884105728", UINT64_C(0x8000000000000000), 0, false, NULL},
+        {"i128'340282366920938463463374607431768211455", UINT64_MAX, UINT64_MAX, false, NULL},
+        {"i128'0xffffffffffffffffffffffffffffffff", UINT64_MAX, UINT64_MAX, false, NULL},
+        {"i128'0x1000000000000002a", 1, 42, false, NULL},
+        {"i128'0x1_00000000_0000002a", 1, 42, false, NULL},
+        {"i128'0b10000000000000000000000000000000000000000000000000000000000000000", 1, 0, false, NULL},
+        {"i128'0o2000000000000000000000", 1, 0, false, NULL},
+        {"i128'-1", UINT64_MAX, UINT64_MAX, false, NULL},
+        {"i128'-170141183460469231731687303715884105728", UINT64_C(0x8000000000000000), 0, false, NULL},
+        {"i128'340282366920938463463374607431768211456", 0, 0, true, "(0x0)"},
+        {"i128'340282366920938463463374607431768211498", 0, 42, true, "(0x2a)"},
+        {"i128'-170141183460469231731687303715884105729",
+         INT64_MAX,
+         UINT64_MAX,
+         true,
+         "(0x7fffffffffffffffffffffffffffffff)"},
+        {"i8'255", 0, 255, false, NULL},
+        {"i8'256", 0, 0, true, "(0x0)"},
+        {"i64'0xffffffffffffffff", 0, UINT64_MAX, false, NULL},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        cctx_t      *cctx = cctx_create();
+        srcfile_t   *file = srcfile_create(cctx, "literal.lily_ir", cases[i].text, strlen(cases[i].text));
+        tokenizer_t *from = ir_tkn_create(file);
+        token_t      tkn  = tkn_next(from);
+        TEST_ASSERT(tkn.type == TOKENTYPE_ICONST, "%s", cases[i].text);
+        TEST_EXPECT_UINT(tkn.ivalh, cases[i].hi, "%s", cases[i].text);
+        TEST_EXPECT_UINT(tkn.ival, cases[i].lo, "%s", cases[i].text);
+        TEST_EXPECT_UINT(cctx->n_err, 0u, "%s", cases[i].text);
+        TEST_EXPECT_UINT(cctx->diagnostics.len, (size_t)cases[i].warning, "%s", cases[i].text);
+        if (cases[i].warning) {
+            diagnostic_t const *diag = (diagnostic_t const *)cctx->diagnostics.head;
+            TEST_ASSERT(diag->lvl == DIAG_WARN);
+            TEST_ASSERT(strstr(diag->msg, cases[i].warning_hex), "%s: %s", cases[i].text, diag->msg);
+        }
+        tkn_delete(tkn);
+        tkn = tkn_next(from);
+        TEST_ASSERT(tkn.type == TOKENTYPE_EOF, "%s", cases[i].text);
+        tkn_delete(tkn);
+        tkn_ctx_delete(from);
+        cctx_delete(cctx);
+    }
+    TEST_OK();
+}
+
+static int comments_at_eof() {
+    struct {
+        char const *source;
+        bool        unterminated;
+    } const cases[] = {
+        {"//", false},
+        {"// trailing comment", false},
+        {"// trailing backslash\\", false},
+        {"// continued\\\ncomment", false},
+        {"// newline\n", false},
+        {"/**/", false},
+        {"/* closed comment */", false},
+        {"/*", true},
+        {"/*/", true},
+        {"/* trailing star *", true},
+        {"  /* multiline\ncomment", true},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        cctx_t      *cctx = cctx_create();
+        size_t       len  = strlen(cases[i].source);
+        srcfile_t   *file = srcfile_create(cctx, "comment.lily_ir", cases[i].source, len);
+        tokenizer_t *from = ir_tkn_create(file);
+        token_t      tkn  = tkn_next(from);
+        if (tkn.type == TOKENTYPE_EOL) {
+            tkn_delete(tkn);
+            tkn = tkn_next(from);
+        }
+        TEST_ASSERT(tkn.type == TOKENTYPE_EOF, "%s", cases[i].source);
+        TEST_EXPECT_UINT((size_t)tkn.pos.off, len);
+        tkn_delete(tkn);
+        // Repeated EOF reads must remain finite and not repeat diagnostics.
+        tkn = tkn_next(from);
+        TEST_ASSERT(tkn.type == TOKENTYPE_EOF);
+        tkn_delete(tkn);
+        TEST_EXPECT_UINT(cctx->n_err, (size_t)cases[i].unterminated);
+        TEST_EXPECT_UINT(cctx->diagnostics.len, (size_t)cases[i].unterminated);
+        if (cases[i].unterminated) {
+            diagnostic_t const *diag  = (diagnostic_t const *)cctx->diagnostics.head;
+            size_t              start = (size_t)(strstr(cases[i].source, "/*") - cases[i].source);
+            TEST_EXPECT_STR(diag->msg, "Unterminated block comment");
+            TEST_EXPECT_UINT((size_t)diag->pos.off, start);
+            TEST_EXPECT_UINT((size_t)diag->pos.len, len - start);
+        }
+        tkn_ctx_delete(from);
+        cctx_delete(cctx);
+    }
+    TEST_OK();
+}
+
+static int dotted_identifiers() {
+    char const *names[] = {".", "..", ".leading", "trailing.", "inner.dot", "many..dots."};
+    struct {
+        char const    *prefix, *suffix;
+        ir_identtype_t kind;
+    } const forms[] = {
+        {"%", "", IR_IDENT_LOCAL},
+        {"<", ">", IR_IDENT_GLOBAL},
+        {"$", "", IR_IDENT_REG},
+        {"", "", IR_IDENT_BARE},
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        for (size_t j = 0; j < sizeof(forms) / sizeof(*forms); j++) {
+            char source[64];
+            snprintf(source, sizeof(source), "%s%s%s", forms[j].prefix, names[i], forms[j].suffix);
+            cctx_t      *cctx = cctx_create();
+            tokenizer_t *from = ir_tkn_create(srcfile_create(cctx, "dots.lily_ir", source, strlen(source)));
+            token_t      tkn  = tkn_next(from);
+            TEST_ASSERT(tkn.type == TOKENTYPE_IDENT);
+            TEST_ASSERT(tkn.subtype == (int)forms[j].kind);
+            TEST_EXPECT_STR(tkn.strval, names[i]);
+            TEST_EXPECT_UINT((size_t)tkn.pos.len, strlen(source));
+            tkn_delete(tkn);
+            tkn = tkn_next(from);
+            TEST_ASSERT(tkn.type == TOKENTYPE_EOF);
+            tkn_delete(tkn);
+            TEST_EXPECT_UINT(cctx->n_err, 0u);
+            tkn_ctx_delete(from);
+            cctx_delete(cctx);
+        }
+    }
+    char const *invalid[] = {"%\nvar", "$\nvar", "<\nvar", "<name\nvar", "%", "$", "<"};
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); i++) {
+        cctx_t      *cctx = cctx_create();
+        tokenizer_t *from = ir_tkn_create(srcfile_create(cctx, "bad-name.lily_ir", invalid[i], strlen(invalid[i])));
+        token_t      tkn  = tkn_next(from);
+        TEST_ASSERT(tkn.type == TOKENTYPE_GARBAGE);
+        tkn_delete(tkn);
+        tkn = tkn_next(from);
+        TEST_ASSERT(tkn.type == TOKENTYPE_EOL || tkn.type == TOKENTYPE_EOF);
+        tkn_delete(tkn);
+        TEST_EXPECT_UINT(cctx->n_err, 1u);
+        tkn_ctx_delete(from);
+        cctx_delete(cctx);
+    }
+    TEST_OK();
+}
+
 int main() {
+    TEST_RETRHOW(dotted_identifiers());
+    TEST_RETRHOW(comments_at_eof());
+    TEST_RETRHOW(integer_literal_boundaries());
     TEST_RETRHOW(identifier_boundaries());
     // clang-format off
     char const src[] =

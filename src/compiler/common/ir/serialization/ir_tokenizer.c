@@ -50,7 +50,7 @@ static token_t other_tkn(ir_tokentype_t type, pos_t from, pos_t to) {
 
 // Test whether a character is legal in an IR identifier.
 static inline bool ir_is_sym_char(int c) {
-    if (c == '_' || (c >= '0' && c <= '9')) {
+    if (c == '_' || c == '.' || (c >= '0' && c <= '9')) {
         return true;
     }
     c |= 0x20;
@@ -91,6 +91,7 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
             digit = (c | 0x20) - 'a' + 10;
         } else if (c == '_') {
             // Spacer.
+            pos0 = pos1;
             continue;
         } else {
             // End of constant.
@@ -151,7 +152,7 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
         }
     } else {
         // Check for overflow (unsigned edition).
-        i128_t const max_val = add128(shl128(i128_pack(0, 1), bitcount), neg128(i128_pack(0, 1)));
+        i128_t const max_val = ir_prim_max(prim, false);
         if (is_negative || cmp128u(val, max_val) > 0) {
             toolarge = true;
         }
@@ -186,7 +187,7 @@ static token_t ir_tkn_numeric(tokenizer_t *ctx, ir_prim_t prim, pos_t start_pos,
         char as_dec_str[40];
         itoa128(val_u, 0, as_dec_str);
 
-        i128_t val_trunc = and128(val_u, sub128(shl128(ui128(1), ir_prim_bits(prim)), ui128(1)));
+        i128_t val_trunc = and128(val_u, ir_prim_max(prim, false));
 
         cctx_diagnostic(
             ctx->cctx,
@@ -408,21 +409,29 @@ static token_t ir_tkn_str(tokenizer_t *ctx, pos_t start_pos, bool is_char) {
 // Skip past a line comment.
 static void ir_line_comment(tokenizer_t *ctx) {
     while (1) {
-        int c = srcfile_getc(ctx->file, &ctx->pos);
-        if (c == '\\') {
+        pos_t start = ctx->pos;
+        int   c     = srcfile_getc(ctx->file, &ctx->pos);
+        if (c == -1) {
+            return;
+        } else if (c == '\\') {
             srcfile_getc(ctx->file, &ctx->pos);
         } else if (c == '\n') {
+            // The parser still needs the end-of-line after an inline comment.
+            ctx->pos = start;
             return;
         }
     }
 }
 
 // Skip past a block comment.
-static void ir_block_comment(tokenizer_t *ctx) {
+static void ir_block_comment(tokenizer_t *ctx, pos_t start) {
     int prev = 0;
     while (1) {
         int c = srcfile_getc(ctx->file, &ctx->pos);
-        if (c == '/' && prev == '*') {
+        if (c == -1) {
+            cctx_diagnostic(ctx->cctx, pos_between(start, ctx->pos), DIAG_ERR, "Unterminated block comment");
+            return;
+        } else if (c == '/' && prev == '*') {
             return;
         }
         prev = c;
@@ -464,7 +473,7 @@ retry:
             goto retry;
         } else if (c1 == '*') {
             ctx->pos = pos2;
-            ir_block_comment(ctx);
+            ir_block_comment(ctx, pos0);
             goto retry;
         }
     }
@@ -477,27 +486,28 @@ retry:
     }
 
     // Identifiers.
-    if (c == '%') {
-        c             = srcfile_getc(ctx->file, &pos1);
+    if (c == '%' || c == '$' || c == '<') {
+        int   prefix = c;
+        pos_t next   = ctx->pos;
+        c            = srcfile_getc(ctx->file, &next);
+        if (!ir_is_sym_char(c)) {
+            cctx_diagnostic(ctx->cctx, pos_between(pos0, ctx->pos), DIAG_ERR, "Expected identifier after %c", prefix);
+            return (token_t){.type = TOKENTYPE_GARBAGE, .pos = pos_between(pos0, ctx->pos)};
+        }
+        ctx->pos      = next;
         token_t ident = ir_tkn_ident(ctx, pos0, (char)c, false);
-        ident.subtype = IR_IDENT_LOCAL;
-        return ident;
-    } else if (c == '$') {
-        c             = srcfile_getc(ctx->file, &pos1);
-        token_t ident = ir_tkn_ident(ctx, pos0, (char)c, false);
-        ident.subtype = IR_IDENT_REG;
-        return ident;
-    } else if (c == '<') {
-        c             = srcfile_getc(ctx->file, &pos1);
-        token_t ident = ir_tkn_ident(ctx, pos0, (char)c, false);
-        ident.subtype = IR_IDENT_GLOBAL;
-        pos_t pos2    = pos1;
-        c             = srcfile_getc(ctx->file, &pos2);
-        if (c == '>') {
-            ctx->pos  = pos2;
-            ident.pos = pos_between(pos0, pos2);
-        } else {
-            cctx_diagnostic(ctx->cctx, pos1, DIAG_ERR, "Expected `>`");
+        ident.subtype = prefix == '%' ? IR_IDENT_LOCAL : prefix == '$' ? IR_IDENT_REG : IR_IDENT_GLOBAL;
+        if (prefix == '<') {
+            next = ctx->pos;
+            c    = srcfile_getc(ctx->file, &next);
+            if (c == '>') {
+                ctx->pos  = next;
+                ident.pos = pos_between(pos0, next);
+            } else {
+                cctx_diagnostic(ctx->cctx, ctx->pos, DIAG_ERR, "Expected `>`");
+                tkn_delete(ident);
+                return (token_t){.type = TOKENTYPE_GARBAGE, .pos = pos_between(pos0, ctx->pos)};
+            }
         }
         return ident;
     } else if (ir_is_sym_char(c)) {

@@ -18,7 +18,13 @@ common_srcs = [
     'ir/ir_interpreter.c',
     'ir/ir_types.c',
     'ir/ir.c',
-    'optimizer/ir_optimizer.c',
+    'optimizer/passes/const_prop.c',
+    'optimizer/passes/dead_code.c',
+    'optimizer/passes/expr_fold.c',
+    'optimizer/passes/mem2reg.c',
+    'optimizer/passes/strength_reduce.c',
+    'optimizer/passes/subexpr_merge.c',
+    'optimizer/optimizer.c',
 ]
 
 common_include = [
@@ -28,12 +34,15 @@ common_include = [
     'ir/serialization',
     'optimizer',
 ]
+common_private_include = [
+    'optimizer/passes',
+]
 
 common_target = shared_library(
     'lilycc',
     common_srcs,
     install: true,
-    include_directories: common_include,
+    include_directories: common_include + common_private_include,
     dependencies: [ util_dep ],
 )
 
@@ -41,4 +50,8 @@ common_dep = declare_dependency(
     link_with: common_target,
     dependencies: [ util_headers_dep ],
     include_directories: common_include,
+)
+common_private_dep = declare_dependency(
+    dependencies: [ common_dep ],
+    include_directories: common_private_include,
 )

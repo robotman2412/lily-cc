@@ -3,8 +3,8 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "dead_code.h"
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "optimizer_test.h"
 #include "testcase.h"
 
@@ -44,10 +44,10 @@ static int remove_empty_frames(void) {
         TEST_EXPECT_UINT(argument_references(func, frame), 0u);
     }
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_frames(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_EXPECT_UINT(func->frames_list.len, 0u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_frames(func));
+    TEST_ASSERT(!opt_dead_code(func));
     ir_func_delete(func);
     TEST_OK();
 }
@@ -79,7 +79,7 @@ static int retain_memory_references(void) {
     TEST_EXPECT_UINT(opt_test_frame_refs(func, store_frame), 1u);
     TEST_EXPECT_UINT(opt_test_frame_refs(func, lea_frame), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_frames(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_EXPECT_UINT(func->frames_list.len, 3u);
     TEST_ASSERT(find_frame(func, "load_frame"));
     TEST_ASSERT(find_frame(func, "store_frame"));
@@ -89,7 +89,7 @@ static int retain_memory_references(void) {
     TEST_ASSERT(!find_frame(func, "unused_between1"));
     TEST_ASSERT(!find_frame(func, "unused_after"));
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_frames(func));
+    TEST_ASSERT(!opt_dead_code(func));
     ir_func_delete(func);
     TEST_OK();
 }
@@ -116,7 +116,7 @@ static int retain_struct_references(void) {
     TEST_EXPECT_UINT(opt_test_frame_refs(func, output), 1u);
     TEST_EXPECT_UINT(argument_references(func, output), 0u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_frames(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_ASSERT(find_frame(func, "struct_input"));
     TEST_ASSERT(find_frame(func, "struct_output"));
     TEST_ASSERT(!find_frame(func, "unused"));
@@ -143,12 +143,12 @@ static int retain_argument_without_instructions(void) {
     TEST_EXPECT_UINT(argument_references(func, first), 1u);
     TEST_EXPECT_UINT(argument_references(func, second), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_frames(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_EXPECT_UINT(func->frames_list.len, 2u);
     TEST_ASSERT(find_frame(func, "first_argument") == func->args[0].struct_frame);
     TEST_ASSERT(find_frame(func, "second_argument") == func->args[1].struct_frame);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_frames(func));
+    TEST_ASSERT(!opt_dead_code(func));
     ir_func_delete(func);
     TEST_OK();
 }
@@ -168,14 +168,7 @@ static int cleanup_after_dead_code(void) {
     TEST_EXPECT_UINT(argument_references(func, frame), 0u);
     ir_func_recalc_flow(func);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_frames(func));
     TEST_ASSERT(opt_dead_code(func));
-    TEST_EXPECT_INT(opt_test_validate(func), 0);
-    frame = find_frame(func, "dead_only");
-    TEST_ASSERT(frame, "dead-code elimination should leave frame cleanup to its own pass");
-    TEST_EXPECT_UINT(opt_test_frame_refs(func, frame), 0u);
-    TEST_EXPECT_UINT(argument_references(func, frame), 0u);
-    TEST_ASSERT(opt_unused_frames(func));
     TEST_ASSERT(!find_frame(func, "dead_only"));
     TEST_EXPECT_UINT(func->frames_list.len, 0u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
@@ -200,7 +193,7 @@ static int retain_referenced_function_frames(void) {
     TEST_EXPECT_UINT(opt_test_frame_refs(func, call), 2u);
     TEST_EXPECT_UINT(opt_test_frame_refs(func, link), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_frames(func));
+    TEST_ASSERT(!opt_dead_code(func));
     TEST_ASSERT(find_frame(func, "call_frame") == func->call_frame);
     TEST_ASSERT(find_frame(func, "link_frame") == func->link_frame);
     TEST_EXPECT_INT(opt_test_validate(func), 0);

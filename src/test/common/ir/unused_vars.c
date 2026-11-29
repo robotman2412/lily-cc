@@ -3,8 +3,8 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "dead_code.h"
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "lilycc_malloc.h"
 #include "optimizer_test.h"
 #include "testcase.h"
@@ -104,13 +104,13 @@ static int dead_pure_chain(void) {
     TEST_EXPECT_UINT(opt_test_defs(func, b), 1u);
     TEST_EXPECT_UINT(opt_test_defs(func, c), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_vars(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_EXPECT_UINT(func->vars_list.len, 0u);
     TEST_EXPECT_UINT(instruction_count(func, IR_INSN_EXPR1), 0u);
     TEST_EXPECT_UINT(instruction_count(func, IR_INSN_EXPR2), 0u);
     TEST_EXPECT_UINT(instruction_count(func, IR_INSN_RETURN), 1u);
-    TEST_ASSERT(!opt_unused_vars(func));
+    TEST_ASSERT(!opt_dead_code(func));
     ir_func_delete(func);
     TEST_OK();
 }
@@ -160,7 +160,7 @@ static int observable_uses(void) {
     TEST_EXPECT_UINT(opt_test_reads(func, load_result), 0u);
     TEST_EXPECT_UINT(opt_test_reads(func, dead), 0u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(opt_unused_vars(func));
+    TEST_ASSERT(opt_dead_code(func));
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_ASSERT(!has_named_var(func, "dead"));
     TEST_EXPECT_UINT(instruction_count(func, IR_INSN_CALL), 1u);
@@ -207,7 +207,7 @@ static int branch_condition(void) {
     TEST_EXPECT_UINT(opt_test_reads(func, cond), 1u);
     TEST_EXPECT_UINT(opt_test_defs(func, cond), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_ASSERT(!opt_unused_vars(func));
+    TEST_ASSERT(!opt_dead_code(func));
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_ASSERT(has_named_var(func, "input"));
     TEST_ASSERT(has_named_var(func, "cond"));
@@ -248,7 +248,7 @@ static int combinator_cycle(bool live) {
     TEST_EXPECT_UINT(opt_test_defs(func, a), 1u);
     TEST_EXPECT_UINT(opt_test_defs(func, b), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_EXPECT_INT(opt_unused_vars(func), !live);
+    TEST_EXPECT_INT(opt_dead_code(func), !live);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_EXPECT_INT(has_named_var(func, "a"), live);
     TEST_EXPECT_INT(has_named_var(func, "b"), live);
@@ -282,7 +282,7 @@ static int unused_argument(void) {
     TEST_EXPECT_UINT(opt_test_reads(func, unused), 0u);
     TEST_EXPECT_UINT(opt_test_reads(func, used), 1u);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    opt_unused_vars(func);
+    opt_dead_code(func);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_EXPECT_UINT(func->args_len, 2u);
     TEST_EXPECT_INT(func->args[1].arg_type, IR_FUNCARG_TYPE_VAR);

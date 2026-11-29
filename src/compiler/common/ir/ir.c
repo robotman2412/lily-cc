@@ -9,11 +9,11 @@
 #include "arrays.h"
 #include "bitops.h"
 #include "insn_proto.h"
-#include "ir_optimizer.h"
 #include "ir_types.h"
 #include "lilycc_malloc.h"
 #include "list.h"
 #include "map.h"
+#include "optimizer.h"
 #include "set.h"
 #include "unreachable.h"
 
@@ -425,7 +425,7 @@ void ir_func_to_ssa(ir_func_t *func) {
     }
 
     // Converting to SSA form requires deleting trivially unreachable code.
-    opt_dead_code(func);
+    opt_dead_code_simple(func);
 
     size_t      nodes_len = func->code_list.len;
     dom_node_t *nodes     = lilycc_calloc(nodes_len, sizeof(dom_node_t));

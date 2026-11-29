@@ -3,8 +3,9 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "const_prop.h"
+
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "lilycc_malloc.h"
 #include "optimizer_test.h"
 #include "testcase.h"
@@ -21,7 +22,7 @@ static ir_func_t *new_func(char const *name, ir_prim_t result, size_t args) {
 
 static ir_var_t *add_arg(ir_func_t *func, size_t index, ir_prim_t type, char const *name) {
     ir_var_t *var              = ir_var_create(func, type, name);
-    var->arg_index             = index;
+    var->arg_index             = (ptrdiff_t)index;
     func->args[index].arg_type = IR_FUNCARG_TYPE_VAR;
     func->args[index].var      = var;
     return var;

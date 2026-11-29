@@ -3,12 +3,14 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "strength_reduce.h"
+
 #include "ir.h"
 #include "ir_interpreter.h"
-#include "ir_optimizer.h"
 #include "optimizer_test.h"
 #include "testcase.h"
 
+#include <stddef.h>
 #include <stdint.h>
 
 
@@ -81,7 +83,7 @@ static int
 
 static ir_var_t *add_argument(ir_func_t *func, size_t index, ir_prim_t type) {
     ir_var_t *var              = ir_var_create(func, type, NULL);
-    var->arg_index             = index;
+    var->arg_index             = (ptrdiff_t)index;
     func->args[index].arg_type = IR_FUNCARG_TYPE_VAR;
     func->args[index].var      = var;
     return var;

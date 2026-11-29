@@ -13,18 +13,20 @@
 #include "c_parser.h"
 #include "codegen.h"
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "ir_serialization.h"
+#include "optimizer.h"
 
 #include <getopt.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static bool optimize = false;
-static bool emit_ir  = false;
-static bool selected = false;
-static bool ssa      = false;
+static bool           optimize        = false;
+static opt_level_t    opt_level       = OPT_LEVEL_2;
+static vec_opt_pass_t selected_passes = VEC_INIT;
+static bool           emit_ir         = false;
+static bool           selected        = false;
+static bool           ssa             = false;
 
 typedef enum {
     INPUT_AUTO,
@@ -34,20 +36,43 @@ typedef enum {
 
 static input_language_t input_language = INPUT_AUTO;
 
-// The order here is also the execution order for explicitly selected passes.
 static struct {
     char const *name;
-    bool (*run)(ir_func_t *);
-    bool enabled;
-} passes[] = {
-    {"const-prop", opt_const_prop, false},
-    {"mem2reg", opt_mem2reg, false},
-    {"unused-vars", opt_unused_vars, false},
-    {"dead-code", opt_dead_code, false},
-    {"branches", opt_branches, false},
-    {"strength-reduce", opt_strength_reduce, false},
-    {"unused-frames", opt_unused_frames, false},
+    opt_level_t level;
+} const opt_levels[] = {
+    {"0", OPT_LEVEL_0},
+    {"1", OPT_LEVEL_1},
+    {"2", OPT_LEVEL_2},
+    {"3", OPT_LEVEL_3},
+    {"fast", OPT_LEVEL_FAST},
+    {"s", OPT_LEVEL_SIZE},
+    {"z", OPT_LEVEL_AGGRESSIVE_SIZE},
+    {"g", OPT_LEVEL_DEBUG},
 };
+
+static void print_passes(void) {
+    opt_passes_t passes = opt_pass_get_all();
+    for (size_t i = 0; i < passes.passes_len; i++) {
+        opt_pass_t const *pass = &passes.passes[i];
+        printf("  %s: %s\n      %s\n", pass->id, pass->name, pass->brief);
+    }
+}
+
+static bool print_pass_info(char const *id) {
+    opt_pass_t const *pass = opt_pass_get(id);
+    if (!pass) {
+        fprintf(stderr, "Unknown optimization pass: '%s'\n", id);
+        return false;
+    }
+    printf("%s: %s\n%s\n\n%s\n\nEnabled at:", pass->id, pass->name, pass->brief, pass->desc);
+    for (size_t i = 0; i < sizeof(opt_levels) / sizeof(*opt_levels); i++) {
+        if (pass->opt_levels & (1u << opt_levels[i].level)) {
+            printf(" -O%s", opt_levels[i].name);
+        }
+    }
+    printf("\n");
+    return true;
+}
 
 static void print_help(char const *program) {
     printf(
@@ -55,22 +80,22 @@ static void print_help(char const *program) {
         "Compile C source or Lily-CC IR files to assembly on standard output.\n\n"
         "Options:\n"
         "  -h, --help          Show this help menu and exit\n"
-        "  -O, --optimize      Run the default ir_optimize pipeline\n"
+        "  -O[LEVEL], --optimize[=LEVEL]\n"
+        "                      Optimization level: 0, 1, 2 (default), 3, fast, s, z, g\n"
         "      --passes=LIST   Run selected comma-separated passes until nothing changes\n"
+        "      --list-passes   List available passes and exit\n"
+        "      --pass-info=ID  Describe a pass and its optimization levels, then exit\n"
         "      --emit-ir       Emit IR instead of assembly\n"
         "      --ssa           Convert to SSA form\n"
         "  -x, --input-language=LANG\n"
-        "                     Input language for all files: c, ir, or auto (default)\n"
+        "                      Input language for all files: c, ir, or auto (default)\n"
         "      --              Treat remaining arguments as file names\n\n"
         "Available passes (execution order):\n",
         program
     );
-    for (size_t i = 0; i < sizeof(passes) / sizeof(*passes); i++) {
-        printf("  %s\n", passes[i].name);
-    }
+    print_passes();
     printf(
         "\nRepeated --passes options add to the selection.\n"
-        "The branches pass also enables dead-code, which it requires.\n"
         "--optimize and --passes cannot be combined.\n"
         "Without either option, no optimization passes are run.\n"
         "Auto detects .ir and .lily_ir as IR; other files are treated as C.\n"
@@ -78,56 +103,42 @@ static void print_help(char const *program) {
 }
 
 static bool select_passes(char const *list) {
+    char *ids   = strdup(list);
+    char *id    = ids;
+    bool  valid = true;
     do {
-        size_t len   = strcspn(list, ",");
-        bool   found = false;
-        for (size_t i = 0; i < sizeof(passes) / sizeof(*passes); i++) {
-            if (strlen(passes[i].name) == len && !strncmp(list, passes[i].name, len)) {
-                passes[i].enabled = true;
-                found             = true;
-                break;
-            }
+        char *next = strchr(id, ',');
+        if (next) {
+            *next++ = '\0';
         }
-        if (!found) {
-            fprintf(stderr, "Unknown optimization pass: '%.*s'\n", (int)len, list);
-            return false;
+        opt_pass_t const *pass = opt_pass_get(id);
+        if (!pass) {
+            fprintf(stderr, "Unknown optimization pass: '%s'\n", id);
+            valid = false;
+            break;
         }
-        list += len;
-    } while (*list++ == ',');
-
-    // opt_branches requires dead-code cleanup and up-to-date flow information.
-    for (size_t i = 0; i < sizeof(passes) / sizeof(*passes); i++) {
-        if (passes[i].run == opt_branches && passes[i].enabled) {
-            for (size_t j = 0; j < sizeof(passes) / sizeof(*passes); j++) {
-                if (passes[j].run == opt_dead_code) {
-                    passes[j].enabled = true;
-                }
-            }
+        // Keep the registry's execution order and ignore repeated selections.
+        size_t i = 0;
+        while (i < selected_passes.len && strcmp(selected_passes.arr[i]->id, id) < 0) {
+            i++;
         }
-    }
-    return true;
-}
-
-static void optimize_selected(ir_func_t *ir) {
-    ir_func_to_ssa(ir);
-    bool changed;
-    do {
-        changed = false;
-        for (size_t i = 0; i < sizeof(passes) / sizeof(*passes); i++) {
-            if (passes[i].enabled) {
-                changed |= passes[i].run(ir);
-            }
+        if (i == selected_passes.len || selected_passes.arr[i] != pass) {
+            vec_insert(&selected_passes, i, pass);
         }
-    } while (changed);
+        id = next;
+    } while (id);
+    free(ids);
+    return valid;
 }
 
 static void compile_func(ir_func_t *ir, backend_profile_t *profile) {
-    if (optimize) {
-        ir_optimize(ir);
-    } else if (selected) {
-        optimize_selected(ir);
-    } else if (ssa) {
+    if (ssa || selected || (optimize && opt_level != OPT_LEVEL_0)) {
         ir_func_to_ssa(ir);
+    }
+    if (optimize) {
+        opt_run_level(opt_level, ir);
+    } else if (selected) {
+        opt_run_passes(selected_passes.arr, selected_passes.len, ir);
     }
     printf("\n");
     if (emit_ir) {
@@ -241,21 +252,57 @@ static bool compile_file(char const *path) {
 int main(int argc, char **argv) {
     static struct option const options[] = {
         {"help", no_argument, NULL, 'h'},
-        {"optimize", no_argument, NULL, 'O'},
+        {"optimize", optional_argument, NULL, 'O'},
+        {"list-passes", no_argument, NULL, 'l'},
+        {"pass-info", required_argument, NULL, 'P'},
         {"passes", required_argument, NULL, 'p'},
         {"emit-ir", no_argument, NULL, 'i'},
         {"ssa", no_argument, NULL, 's'},
         {"input-language", required_argument, NULL, 'x'},
         {NULL, 0, NULL, 0},
     };
-    int option;
-    while ((option = getopt_long(argc, argv, "hOp:isx:", options, NULL)) != -1) {
+    bool query = false;
+    int  option;
+    while ((option = getopt_long(argc, argv, "hO::p:isx:", options, NULL)) != -1) {
         switch (option) {
-            case 'h': print_help(argv[0]); return EXIT_SUCCESS;
-            case 'O': optimize = true; break;
+            case 'h':
+                print_help(argv[0]);
+                vec_clear(&selected_passes);
+                return EXIT_SUCCESS;
+            case 'l':
+                print_passes();
+                query = true;
+                break;
+            case 'P':
+                if (!print_pass_info(optarg)) {
+                    vec_clear(&selected_passes);
+                    return EXIT_FAILURE;
+                }
+                query = true;
+                break;
+            case 'O':
+                optimize  = true;
+                opt_level = OPT_LEVEL_2;
+                if (optarg) {
+                    bool found = false;
+                    for (size_t i = 0; i < sizeof(opt_levels) / sizeof(*opt_levels); i++) {
+                        if (!strcmp(optarg, opt_levels[i].name)) {
+                            opt_level = opt_levels[i].level;
+                            found     = true;
+                            break;
+                        }
+                    }
+                    if (!found) {
+                        fprintf(stderr, "Unknown optimization level: '%s'\n", optarg);
+                        vec_clear(&selected_passes);
+                        return EXIT_FAILURE;
+                    }
+                }
+                break;
             case 'i': emit_ir = true; break;
             case 'p':
                 if (!select_passes(optarg)) {
+                    vec_clear(&selected_passes);
                     return EXIT_FAILURE;
                 }
                 selected = true;
@@ -270,23 +317,31 @@ int main(int argc, char **argv) {
                     input_language = INPUT_AUTO;
                 } else {
                     fprintf(stderr, "Unknown input language: '%s' (expected c, ir, or auto)\n", optarg);
+                    vec_clear(&selected_passes);
                     return EXIT_FAILURE;
                 }
                 break;
-            default: return EXIT_FAILURE;
+            default: vec_clear(&selected_passes); return EXIT_FAILURE;
         }
+    }
+    if (query) {
+        vec_clear(&selected_passes);
+        return EXIT_SUCCESS;
     }
     if (optimize && selected) {
         fprintf(stderr, "--optimize and --passes cannot be combined\n");
+        vec_clear(&selected_passes);
         return EXIT_FAILURE;
     }
     if (optind == argc) {
         fprintf(stderr, "No input files; use --help for usage\n");
+        vec_clear(&selected_passes);
         return EXIT_FAILURE;
     }
     bool success = true;
     for (int i = optind; i < argc; i++) {
         success &= compile_file(argv[i]);
     }
+    vec_clear(&selected_passes);
     return success ? EXIT_SUCCESS : EXIT_FAILURE;
 }

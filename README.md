@@ -10,9 +10,9 @@ without options, the compiler emits assembly without optimization.
 build/src/main/lilycc --help
 build/src/main/lilycc -O input.c > output.S
 build/src/main/lilycc --optimize --emit-ir input.c > output.ir
-build/src/main/lilycc --passes=mem2reg,const-prop,unused-vars --emit-ir input.c > output.ir
+build/src/main/lilycc --passes=mem2reg,const_prop,dead_code --emit-ir input.c > output.ir
 build/src/main/lilycc -O output.ir > output.S
-build/src/main/lilycc -x ir --passes=const-prop --emit-ir input.ir.ssa
+build/src/main/lilycc -x ir --passes=const_prop --emit-ir input.ir.ssa
 ```
 
 Input files ending in `.ir` or `.lily_ir` are read as Lily-CC IR, including files with multiple
@@ -20,10 +20,14 @@ functions. Other files are read as C. Use `-x c`, `-x ir`, or `-x auto` (also av
 `--input-language=LANG`) to set the input language for all files. C and IR inputs share the same
 optimization and output options; `--ssa` converts functions to SSA form.
 
-`-O` / `--optimize` runs the default `ir_optimize` pipeline. Alternatively, `--passes=LIST` selects
-passes to run in a loop until none of them changes the IR. Available passes, in execution order, are
-`const-prop`, `mem2reg`, `unused-vars`, `dead-code`, `branches`, `strength-reduce`, and `unused-frames`.
-Repeated `--passes` options add to the selection; `branches` also enables its required `dead-code` pass.
+`-O` / `--optimize` runs the level 2 optimizer pipeline. Select a level with `-O0`, `-O1`,
+`-O2`, `-O3`, `-Ofast`, `-Os`, `-Oz`, or `-Og` (also `--optimize=LEVEL`). `-O0` disables
+optimization. Pass availability at each level is determined by the optimizer registry.
+Alternatively, `--passes=LIST` selects comma-separated pass IDs to run until none changes the IR.
+Use `--list-passes` to list available IDs, names, and summaries, or `--pass-info=ID` for a full
+description and enabled optimization levels. These queries do not require input files.
+Repeated `--passes` options add to the selection; each selected pass runs once per iteration,
+in registry order. Pass IDs use underscores, such as `const_prop` and `dead_code`.
 `--optimize` and `--passes` cannot be combined. Use `--` before file names beginning with `-`.
 The former `OPTIMIZE` and `EMIT_IR` environment variables are no longer used.
 

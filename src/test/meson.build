@@ -38,7 +38,7 @@ test(
 
 test_components = {
     'common': {
-        'dependencies': [ common_dep ],
+        'dependencies': [ common_private_dep ],
         'files': [
             'sanity-check',
             'arith128/mul128',

@@ -4,7 +4,6 @@
 // SPDX-License-Identifier: MIT
 
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "ir_types.h"
 #include "testcase.h"
 
@@ -59,7 +58,6 @@ int main() {
     ir_add_return1(IR_APPEND(code3), (ir_operand_t){.type = IR_OPERAND_TYPE_VAR, .var = var0});
 
     ir_func_to_ssa(func);
-    ir_optimize(func);
 
     ir_func_delete(func);
     TEST_OK();

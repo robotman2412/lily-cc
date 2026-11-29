@@ -8,7 +8,7 @@
 #include "backend.h"
 #include "ir.h"
 #include "ir_interpreter.h"
-#include "ir_optimizer.h"
+#include "dead_code.h"
 #include "ir_serialization.h"
 #include "ir_types.h"
 #include "list.h"

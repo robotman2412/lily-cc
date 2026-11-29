@@ -3,8 +3,9 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "dead_code.h"
+
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "lilycc_malloc.h"
 #include "optimizer_test.h"
 #include "testcase.h"
@@ -102,13 +103,16 @@ static bool has_insn(ir_func_t *func, ir_insn_t *wanted) {
     return false;
 }
 
-static int run_dead_code(ir_func_t *func, char const *const *expected, size_t expected_len, bool expect_change) {
+static int run_dead_code(
+    ir_func_t *func, char const *const *expected, size_t expected_len, size_t remaining_len, bool expect_change
+) {
     ir_func_recalc_flow(func);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
     TEST_EXPECT_INT(check_reachability(func, expected, expected_len, false), 0);
+    // The combined pass also merges blocks into their predecessors.
     bool changed = opt_dead_code(func);
     TEST_EXPECT_INT(opt_test_validate(func), 0);
-    TEST_EXPECT_INT(check_reachability(func, expected, expected_len, true), 0);
+    TEST_EXPECT_INT(check_reachability(func, expected, remaining_len, true), 0);
     TEST_EXPECT_INT(changed, expect_change, "%s: incorrect change report", func->name);
     TEST_OK();
 }
@@ -139,10 +143,10 @@ static int disconnected_paths(void) {
     ir_add_jump(IR_APPEND(cycle1), cycle0);
     char const *expected[] = {"entry", "live"};
 
-    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, true), 0);
+    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, 1u, true), 0);
     TEST_ASSERT(has_insn(func, effect));
     TEST_ASSERT(has_insn(func, ret));
-    TEST_EXPECT_UINT(func->code_list.len, 2u);
+    TEST_EXPECT_UINT(func->code_list.len, 1u);
     ir_func_delete(func);
     TEST_OK();
 }
@@ -171,7 +175,7 @@ static int unknown_branch_and_loop(void) {
     // No instruction defines this argument; both branch outcomes remain possible.
     TEST_EXPECT_UINT(opt_test_defs(func, cond), 0u);
     TEST_EXPECT_UINT(opt_test_reads(func, cond), 2u);
-    TEST_EXPECT_INT(run_dead_code(func, expected, 5u, false), 0);
+    TEST_EXPECT_INT(run_dead_code(func, expected, 5u, 5u, false), 0);
     TEST_ASSERT(has_insn(func, left_effect));
     TEST_ASSERT(has_insn(func, right_effect));
     ir_func_delete(func);
@@ -217,8 +221,8 @@ static int instructions_after_transfers(void) {
     TEST_ASSERT(has_insn(func, dead_jump1));
     TEST_ASSERT(has_insn(func, dead_store));
     TEST_ASSERT(has_insn(func, dead_call));
-    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, true), 0);
-    TEST_ASSERT(has_insn(func, jump));
+    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, 1u, true), 0);
+    TEST_ASSERT(!has_insn(func, jump));
     TEST_ASSERT(has_insn(func, live_store));
     TEST_ASSERT(has_insn(func, volatile_load));
     TEST_ASSERT(has_insn(func, live_call));
@@ -268,8 +272,8 @@ static int trivially_dead_control_flow(void) {
     // The independent walker evaluates literal conditions and stops at the
     // first unconditional transfer, regardless of the cached CFG edges.
     TEST_EXPECT_UINT(func->code_list.len, 9u);
-    TEST_EXPECT_INT(run_dead_code(func, expected, 3u, true), 0);
-    TEST_EXPECT_UINT(func->code_list.len, 3u);
+    TEST_EXPECT_INT(run_dead_code(func, expected, 3u, 1u, true), 0);
+    TEST_EXPECT_UINT(func->code_list.len, 1u);
     TEST_ASSERT(has_insn(func, effect0));
     TEST_ASSERT(has_insn(func, effect1));
     TEST_ASSERT(has_insn(func, ret));
@@ -300,7 +304,7 @@ static int dead_combinator_predecessor(void) {
     char const *expected[] = {"entry", "join"};
 
     TEST_EXPECT_UINT(phi->combinators_len, 2u);
-    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, true), 0);
+    TEST_EXPECT_INT(run_dead_code(func, expected, 2u, 1u, true), 0);
     TEST_ASSERT(has_insn(func, ret));
     // Removing the dead predecessor also eliminates the single-binding phi.
     // Its instruction and result variable may have been deleted or replaced.

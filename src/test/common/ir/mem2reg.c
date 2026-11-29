@@ -3,8 +3,9 @@
 // SPDX-FileType: SOURCE
 // SPDX-License-Identifier: MIT
 
+#include "mem2reg.h"
+
 #include "ir.h"
-#include "ir_optimizer.h"
 #include "ir_serialization.h"
 #include "testcase.h"
 

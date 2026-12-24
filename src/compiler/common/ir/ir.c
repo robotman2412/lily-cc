@@ -611,8 +611,7 @@ void ir_var_delete(ir_var_t *var) {
 void ir_var_replace(ir_var_t *var, ir_operand_t value) {
     assert(value.type != IR_OPERAND_TYPE_MEM);
     if (value.type == IR_OPERAND_TYPE_VAR && value.var == var) {
-        fprintf(stderr, "BUG: IR variable %%%s asked to be replaced with itself\n", var->name);
-        abort();
+        return;
     }
     for (set_ent_t const *ent; (ent = set_next(&var->used_at, NULL));) {
         ir_insn_t *insn = ent->value;

@@ -23,7 +23,6 @@ rbtree_node_t* rbtree_minimum(rbtree_node_t* node) {
     return node;
 }
 
-#if 0
 rbtree_node_t* rbtree_maximum(rbtree_node_t* node) {
     if (!node) return nullptr;
     while (node->right != nullptr)
@@ -427,4 +426,3 @@ rbtree_node_t* rbtree_remove(rbtree_t* tree, rbtree_node_t* node) {
 
     return replacement;
 }
-#endif

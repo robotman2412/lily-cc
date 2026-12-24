@@ -3,6 +3,8 @@
 # SPDX-FileType: SOURCE
 # SPDX-License-Identifier: MIT
 
+subdir('emulator')
+
 
 
 harness_srcs = [

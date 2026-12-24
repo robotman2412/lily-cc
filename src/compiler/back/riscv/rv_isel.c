@@ -130,11 +130,15 @@ static void rv_operand_to_reg(rv_profile_t const *profile, ir_insn_t *insn, size
     if (insn->operands[i].type != IR_OPERAND_TYPE_CONST) {
         return;
     }
-    if (ir_prim_is_integer(insn->operands[i].iconst.prim_type)
-        && cmp128u(insn->operands[i].iconst.const128, I128_ZERO) == 0) {
+    ir_const_t iconst = insn->operands[i].iconst;
+    if (iconst.prim_type < IR_PRIM_i32 || iconst.prim_type == IR_PRIM_bool) {
+        // Promote smaller constants to a full register.
+        iconst = ir_cast(IR_PRIM_i32, iconst, insn->operands[i].sign == IR_SIGN_SIGNEXT);
+    }
+    if (ir_prim_is_integer(iconst.prim_type) && cmp128u(iconst.const128, I128_ZERO) == 0) {
         insn->operands[i] = IR_OPERAND_REG(0);
     } else {
-        ir_var_t *tmp = ir_var_create(insn->code->func, insn->operands[i].iconst.prim_type, NULL);
+        ir_var_t *tmp = ir_var_create(insn->code->func, iconst.prim_type, NULL);
         ir_add_mach_insn(
             IR_BEFORE_INSN(insn),
             true,
@@ -441,7 +445,7 @@ static inline ir_insn_t *rv_isel_expr2_rr(rv_profile_t const *profile, ir_insn_t
     }
     bool op32 = profile->ext_enabled[RV_64] && ir_operand_prim(insn->operands[0]) == IR_PRIM_i32;
 
-    if (insn->op2 == IR_OP2_sleu || insn->op2 == IR_OP2_sgeu || insn->op2 == IR_OP2_sgts || insn->op2 == IR_OP2_sges) {
+    if (insn->op2 == IR_OP2_sleu || insn->op2 == IR_OP2_sles || insn->op2 == IR_OP2_sgeu || insn->op2 == IR_OP2_sges) {
         // a <= b written as (b < a) ^ 1
         ir_var_t *tmp = ir_var_create(insn->code->func, ir_operand_prim(insn->operands[0]), NULL);
         // b < a

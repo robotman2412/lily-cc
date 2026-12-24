@@ -247,13 +247,13 @@ static cir_expr_t *raw_calc(c_compiler_t *cc, pos_t pos, cir_calc_op_t op, cir_e
         ir_const_t iconst;
         if (op == CIR_CALC_LAND) {
             bool lhs_b       = ir_calc1(IR_OP1_snez, lhs->value->iconst->iconst).constl;
-            bool rhs_b       = ir_calc1(IR_OP1_snez, lhs->value->iconst->iconst).constl;
+            bool rhs_b       = ir_calc1(IR_OP1_snez, rhs->value->iconst->iconst).constl;
             iconst.prim_type = c_type_to_ir_type(cc, C_TYPE_FROM_PRIM(C_PRIM_SINT));
             iconst.constl    = lhs_b & rhs_b;
             iconst.consth    = 0;
         } else if (op == CIR_CALC_LOR) {
             bool lhs_b       = ir_calc1(IR_OP1_snez, lhs->value->iconst->iconst).constl;
-            bool rhs_b       = ir_calc1(IR_OP1_snez, lhs->value->iconst->iconst).constl;
+            bool rhs_b       = ir_calc1(IR_OP1_snez, rhs->value->iconst->iconst).constl;
             iconst.prim_type = c_type_to_ir_type(cc, C_TYPE_FROM_PRIM(C_PRIM_SINT));
             iconst.constl    = lhs_b | rhs_b;
             iconst.consth    = 0;

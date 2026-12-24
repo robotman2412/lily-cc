@@ -6,9 +6,9 @@
 #include "codegen.h"
 
 #include "backend.h"
+#include "dead_code.h"
 #include "ir.h"
 #include "ir_interpreter.h"
-#include "dead_code.h"
 #include "ir_serialization.h"
 #include "ir_types.h"
 #include "list.h"
@@ -232,8 +232,8 @@ static void cg_functionize_expr2(backend_profile_t *profile, ir_insn_t *insn) {
     } else if (insn->op2 == IR_OP2_shru && insn->operands[1].type != IR_OPERAND_TYPE_CONST && !profile->has_var_shift) {
         char buf[32];
         snprintf(buf, sizeof(buf) - 1, "__lily_shru_%s", ir_prim_name[prim]);
-        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shr_* uses u8 as shift amount
-        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_mov, insn->operands[1]);
+        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shr_* uses i8 as shift amount
+        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_zeroext, insn->operands[1]);
         ir_add_call(
             IR_AFTER_INSN(insn),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM(buf)),
@@ -246,8 +246,8 @@ static void cg_functionize_expr2(backend_profile_t *profile, ir_insn_t *insn) {
     } else if (insn->op2 == IR_OP2_shrs && insn->operands[1].type != IR_OPERAND_TYPE_CONST && !profile->has_var_shift) {
         char buf[32];
         snprintf(buf, sizeof(buf) - 1, "__lily_shrs_%s", ir_prim_name[prim]);
-        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shr_* uses u8 as shift amount
-        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_mov, insn->operands[1]);
+        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shrs_* uses i8 as shift amount
+        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_zeroext, insn->operands[1]);
         ir_add_call(
             IR_AFTER_INSN(insn),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM(buf)),
@@ -260,8 +260,8 @@ static void cg_functionize_expr2(backend_profile_t *profile, ir_insn_t *insn) {
     } else if (insn->op2 == IR_OP2_shl && insn->operands[1].type != IR_OPERAND_TYPE_CONST && !profile->has_var_shift) {
         char buf[32];
         snprintf(buf, sizeof(buf) - 1, "__lily_shl_%s", ir_prim_name[prim]);
-        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shl_u* uses u8 as shift amount
-        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_mov, insn->operands[1]);
+        ir_var_t *tmp = ir_var_create(insn->code->func, IR_PRIM_i8, NULL); // __lily_shl_* uses i8 as shift amount
+        ir_add_expr1(IR_AFTER_INSN(insn), IR_RETVAL_VAR(tmp), IR_OP1_zeroext, insn->operands[1]);
         ir_add_call(
             IR_AFTER_INSN(insn),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM(buf)),
@@ -289,31 +289,7 @@ static void cg_functionize_expr1(backend_profile_t *profile, ir_insn_t *insn) {
           || ((ret_prim == IR_PRIM_f32 && !profile->has_f32) || (ret_prim == IR_PRIM_f64 && !profile->has_f64));
 
     func->enforce_ssa = false;
-    if (insn->op1 == IR_OP1_mov && ret_prim != prim && softfloat) {
-        char buf[32];
-        if (ret_prim == IR_PRIM_f64 && prim == IR_PRIM_f32) {
-            // Float to float.
-            strcpy(buf, "__lily_fconv_f64");
-        } else if (ret_prim == IR_PRIM_f32 && prim == IR_PRIM_f64) {
-            // Float to float.
-            strcpy(buf, "__lily_fconv_f32");
-        } else if (ret_prim == IR_PRIM_f32 || ret_prim == IR_PRIM_f64) {
-            // Int to float.
-            snprintf(buf, sizeof(buf) - 1, "__lily_itof_%s_%s", ir_prim_name[ret_prim], ir_prim_name[prim]);
-        } else {
-            // Float to int.
-            snprintf(buf, sizeof(buf) - 1, "__lily_ftoi_%s_%s", ir_prim_name[prim], ir_prim_name[ret_prim]);
-        }
-        ir_add_call(
-            IR_AFTER_INSN(insn),
-            IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM(buf)),
-            true,
-            insn->returns[0],
-            1,
-            insn->operands
-        );
-        ir_insn_delete(insn);
-    } else if (insn->op1 == IR_OP1_neg && softfloat) {
+    if (insn->op1 == IR_OP1_neg && softfloat) {
         char buf[32];
         snprintf(buf, sizeof(buf) - 1, "__lily_neg_%s", ir_prim_name[prim]);
         ir_add_call(

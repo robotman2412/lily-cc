@@ -58,6 +58,7 @@ void rv_init_codegen(backend_profile_t *profile0) {
     profile->base.has_mul           = profile->ext_enabled[RV_EXT_M];
     profile->base.has_div           = profile->ext_enabled[RV_EXT_M];
     profile->base.has_rem           = profile->ext_enabled[RV_EXT_M];
+    profile->base.has_var_shift     = profile->ext_enabled[RV_EXT_M];
     profile->base.has_f32           = profile->ext_enabled[RV_EXT_F];
     profile->base.has_f64           = profile->ext_enabled[RV_EXT_D];
     profile->base.gpr_count         = profile->ext_enabled[RV_EXT_F] ? 64 : 32;

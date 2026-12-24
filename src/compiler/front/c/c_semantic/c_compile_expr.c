@@ -258,8 +258,12 @@ static cir_expr_t *raw_calc(c_compiler_t *cc, pos_t pos, cir_calc_op_t op, cir_e
             iconst.constl    = lhs_b | rhs_b;
             iconst.consth    = 0;
         } else {
-            ir_op2_type_t ir_op = cir_calc_op_to_ir_op2(op, c_prim_is_sint(cc->options.char_is_signed, type.prim));
-            iconst              = ir_calc2(ir_op, lhs->value->iconst->iconst, rhs->value->iconst->iconst);
+            bool          is_signed = c_prim_is_sint(cc->options.char_is_signed, lhs->common.type.prim);
+            ir_op2_type_t ir_op     = cir_calc_op_to_ir_op2(op, is_signed);
+            iconst                  = ir_calc2(ir_op, lhs->value->iconst->iconst, rhs->value->iconst->iconst);
+            if (op >= CIR_CALC_EQ) {
+                iconst = ir_cast(c_type_to_ir_type(cc, type), iconst, false);
+            }
         }
 
         cir_expr_t *res = cir_expr_create_value(cir_value_create_const(cir_const_create(pos, type.prim, iconst)));
@@ -1405,8 +1409,7 @@ static void c_init_cursor_next(c_compiler_t *cc, c_init_cursor_t *cursor) {
     }
 }
 
-// Compile a compound initializer for a scalar type.
-static cir_expr_t *
+cir_expr_t *
     c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim) {
     // Handle nested compound initializers.
     bool warn_excess = true;

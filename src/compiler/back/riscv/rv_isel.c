@@ -79,11 +79,6 @@ static ir_insn_t *rv_emit_rr_zeroext(
         ir_insn_t *node  = rv_add_andi(loc, dest, src, (1 << dest_bit) - 1);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         return node;
-    } else if (dest_bit == 32 && profile->ext_enabled[RV_64]) {
-        // addiw dest, src, 0
-        ir_insn_t *node  = rv_add_addiw(loc, dest, src, 0);
-        node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
-        return node;
     } else {
         ir_var_t  *tmpvar  = ir_var_create(ir_insnloc_code(loc)->func, ir_operand_prim(src), NULL);
         // slli tmp, src, XLEN - dest_bit

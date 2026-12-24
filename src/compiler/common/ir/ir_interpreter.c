@@ -642,8 +642,8 @@ ir_const_t ir_calc1(ir_op1_type_t oper, ir_const_t value) {
         } else if (value.prim_type == IR_PRIM_i128) {
             eqz = value.consth == 0 && value.constl == 0;
         } else {
-            uint8_t bits = 8 << (value.prim_type >> 1);
-            eqz          = (value.constl & ((1llu << bits) - 1)) == 0;
+            unsigned bits = ir_prim_bits(value.prim_type);
+            eqz           = (value.constl & (UINT64_MAX >> (64 - bits))) == 0;
         }
         return (ir_const_t){
             .prim_type = IR_PRIM_bool,

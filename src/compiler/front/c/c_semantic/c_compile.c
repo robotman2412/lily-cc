@@ -165,7 +165,11 @@ cir_unit_t *
             init = c_compile_compinit(cc, scope, c_type_clone(type), ast->decl->pos, ast->init->initval_compound);
         } else {
             assert(ast->init->tag == C_AST_TAG_INITVAL_EXPR);
-            init = c_compile_expr(cc, scope, ast->init->initval_expr);
+            if (type.prim < C_PRIM_VOID) {
+                init = c_compile_scalar_init(cc, scope, ast->init, type.prim);
+            } else {
+                init = c_compile_expr(cc, scope, ast->init->initval_expr);
+            }
         }
         // If `init == NULL`, we still want the decl to be created to avoid noisy error recovery.
     }

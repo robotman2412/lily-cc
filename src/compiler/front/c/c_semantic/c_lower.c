@@ -581,7 +581,7 @@ c_lower_expr_t c_lower_expr_calc(c_compiler_t *cc, ir_code_t *code, c_lower_scop
     code               = rhs.code;
     rhs.val            = load_prim(cc, code, rhs.val);
 
-    bool          is_signed = c_prim_is_sint(cc->options.char_is_signed, calc->common.type.prim);
+    bool          is_signed = c_prim_is_sint(cc->options.char_is_signed, calc->lhs->common.type.prim);
     ir_var_t     *res       = ir_var_create(code->func, c_type_to_ir_type(cc, calc->common.type), NULL);
     ir_op2_type_t oper;
     switch (calc->op) {

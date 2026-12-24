@@ -47,6 +47,10 @@ cir_expr_t *c_compile_expr_exprs(c_compiler_t *cc, cir_scope_t *scope, c_ast_exp
 // Compile a `sizeof` or `alignof` expression.
 cir_expr_t *c_compile_expr_sizealign(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr_sizealign_t const *sizealign);
 
+// Convert a scalar initializer to its declared type.
+cir_expr_t *
+    c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim);
+
 // Compile a compound literal/initializer given a known target type.
 cir_expr_t *c_compile_compinit(
     c_compiler_t *cc, cir_scope_t *scope, c_type_t type, pos_t type_pos, c_ast_init_list_t const *init

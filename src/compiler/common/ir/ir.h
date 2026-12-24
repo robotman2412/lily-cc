@@ -57,6 +57,9 @@ void       ir_func_delete(ir_func_t *func);
 
 // Convert non-SSA to SSA form.
 void ir_func_to_ssa(ir_func_t *func);
+// Only convert variables in the borrowed pointer set (NULL selects all).
+// SSA enforcement stays off if an excluded variable still has multiple definitions.
+void ir_func_to_ssa_whitelist(ir_func_t *func, set_t const *whitelist);
 // Recalculate the predecessors and successors for code blocks.
 void ir_func_recalc_flow(ir_func_t *func);
 

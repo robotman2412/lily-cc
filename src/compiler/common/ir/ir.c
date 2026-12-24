@@ -350,7 +350,7 @@ static void insert_combinators(ir_func_t *func, ir_var_t *var, size_t nodes_len,
 // Replace variables in an instruction unless it is a phi instruction.
 static void replace_insn_var(ir_insn_t *insn, ir_var_t *from, ir_var_t *to) {
     for (size_t i = 0; i < insn->operands_len; i++) {
-        ir_operand_t *operand = (insn->type == IR_INSN_COMBINATOR) ? &insn->combinators[i].bind : &insn->operands[i];
+        ir_operand_t *operand = &insn->operands[i];
         if (operand->type == IR_OPERAND_TYPE_VAR && operand->var == from) {
             operand->var = to;
             set_add(&to->used_at, insn);
@@ -364,37 +364,32 @@ static void replace_insn_var(ir_insn_t *insn, ir_var_t *from, ir_var_t *to) {
     set_remove(&from->used_at, insn);
 }
 
-// Replace variables in the phi instructions.
-static void replace_phi_vars(ir_code_t *pred, ir_code_t *code, set_t *from, ir_var_t *to) {
+// A phi binding uses the value reaching its predecessor, regardless of the phi destination.
+static void replace_phi_vars(ir_code_t *pred, ir_code_t *code, ir_var_t *from, ir_var_t *to) {
     dlist_foreach_node(ir_insn_t, insn, &code->insns) {
         if (insn->type != IR_INSN_COMBINATOR) {
             continue;
-        } else if (insn->returns[0].type == IR_RETVAL_TYPE_VAR && set_contains(from, insn->returns[0].dest_var)) {
-            for (size_t i = 0; i < insn->combinators_len; i++) {
-                if (insn->combinators[i].pred == pred) {
-                    ir_insn_set_operand(insn, i, IR_OPERAND_VAR(to));
-                }
-            }
-        } else {
-            for (size_t i = 0; i < insn->combinators_len; i++) {
-                if (insn->combinators[i].bind.type == IR_OPERAND_TYPE_VAR
-                    && set_contains(from, insn->combinators[i].bind.var)) {
-                    ir_insn_set_operand(insn, i, IR_OPERAND_VAR(to));
-                }
+        }
+        for (size_t i = 0; i < insn->combinators_len; i++) {
+            ir_combinator_t *binding = &insn->combinators[i];
+            if (binding->pred == pred && binding->bind.type == IR_OPERAND_TYPE_VAR && binding->bind.var == from) {
+                ir_operand_t value = binding->bind;
+                value.var = to;
+                ir_insn_set_operand(insn, i, value);
             }
         }
     }
 }
 
 // Rename variables assigned more than once.
-static void rename_assignments(ir_func_t *func, ir_code_t *code, ir_var_t *from, ir_var_t *to, set_t *phi_from) {
+static void rename_assignments(ir_func_t *func, ir_code_t *code, ir_var_t *from, ir_var_t *to) {
     if (code->visited) {
         return;
     }
     code->visited = true;
 
     dlist_foreach_node(ir_insn_t, insn, &code->insns) {
-        if (to) {
+        if (to && insn->type != IR_INSN_COMBINATOR) {
             replace_insn_var(insn, from, to);
         }
         for (size_t i = 0; i < insn->returns_len; i++) {
@@ -404,22 +399,25 @@ static void rename_assignments(ir_func_t *func, ir_code_t *code, ir_var_t *from,
             to = ir_var_create(func, from->prim_type, NULL);
             set_remove(&insn->returns[i].dest_var->assigned_at, insn);
             set_add(&to->assigned_at, insn);
-            set_add(phi_from, to);
             insn->returns[i].dest_var = to;
         }
     }
     if (to) {
         set_foreach(ir_code_t, succ, &code->succ) {
-            replace_phi_vars(code, succ, phi_from, to);
+            replace_phi_vars(code, succ, from, to);
         }
     }
     set_foreach(ir_code_t, succ, &code->succ) {
-        rename_assignments(func, succ, from, to, phi_from);
+        rename_assignments(func, succ, from, to);
     }
 }
 
 // Convert non-SSA to SSA form.
 void ir_func_to_ssa(ir_func_t *func) {
+    ir_func_to_ssa_whitelist(func, NULL);
+}
+
+void ir_func_to_ssa_whitelist(ir_func_t *func, set_t const *whitelist) {
     if (func->enforce_ssa) {
         return;
     }
@@ -432,9 +430,19 @@ void ir_func_to_ssa(ir_func_t *func) {
 
     compute_dominance(func, nodes_len, nodes);
 
-    size_t    limit = func->vars_list.len;
-    ir_var_t *var   = (ir_var_t *)func->vars_list.head;
-    for (size_t i = 0; i < limit; i++) {
+    bool      complete = true;
+    size_t    limit    = func->vars_list.len;
+    ir_var_t *var      = (ir_var_t *)func->vars_list.head;
+    for (size_t i = 0; i < limit; i++, var = (ir_var_t *)var->node.next) {
+        size_t definitions = var->assigned_at.len + (var->arg_index >= 0);
+        if (!definitions) {
+            continue;
+        }
+        if (whitelist && !set_contains(whitelist, var)) {
+            complete &= definitions <= 1;
+            continue;
+        }
+
         // Insert phi functions.
         insert_combinators(func, var, nodes_len, nodes);
 
@@ -442,12 +450,7 @@ void ir_func_to_ssa(ir_func_t *func) {
         dlist_foreach_node(ir_code_t, code, &func->code_list) {
             code->visited = false;
         }
-        set_t phi_set = PTR_SET_EMPTY;
-        set_add(&phi_set, var);
-        rename_assignments(func, (ir_code_t *)func->code_list.head, var, NULL, &phi_set);
-        set_clear(&phi_set);
-
-        var = (ir_var_t *)var->node.next;
+        rename_assignments(func, (ir_code_t *)func->code_list.head, var, NULL);
     }
 
     for (size_t i = 0; i < nodes_len; i++) {
@@ -455,7 +458,7 @@ void ir_func_to_ssa(ir_func_t *func) {
         set_clear(&nodes[i].frontier);
     }
     lilycc_free(nodes);
-    func->enforce_ssa = true;
+    func->enforce_ssa = complete;
 }
 
 #pragma endregion ssa

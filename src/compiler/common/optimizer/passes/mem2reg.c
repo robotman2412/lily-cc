@@ -113,14 +113,14 @@ static inline void mem2reg_replace_store(
     ir_insn_delete(insn);
 }
 
-static bool mem2reg_frame(ir_func_t *func, ir_frame_t *frame) {
+static ir_var_t *mem2reg_frame(ir_func_t *func, ir_frame_t *frame) {
     if (frame->ref_at.len == 0) {
         // Nothing to change due to no instruction references.
-        return false;
+        return NULL;
     }
     if (frame->arg_index >= 0) {
         // TODO: Could possibly be mem2reg'd with one store, but that requires a better algorithm.
-        return false;
+        return NULL;
     }
 
     ir_prim_t max_int = IR_PRIM_bool;
@@ -246,11 +246,11 @@ static bool mem2reg_frame(ir_func_t *func, ir_frame_t *frame) {
         }
     }
     vec_clear(&insns);
-    return true;
+    return replacement;
 
 fail:
     vec_clear(&insns);
-    return false;
+    return NULL;
 }
 
 // Optimization: Replace trivial stack frame accesses with copy instructions.
@@ -259,16 +259,20 @@ bool opt_mem2reg(ir_func_t *func) {
     assert(func->enforce_ssa);
     func->enforce_ssa = false; // The replacement variables could cause non-SSA code.
 
-    bool changed = false;
+    set_t replacements = PTR_SET_EMPTY;
     dlist_foreach_node(ir_frame_t, frame, &func->frames_list) {
-        changed |= mem2reg_frame(func, frame);
+        ir_var_t *replacement = mem2reg_frame(func, frame);
+        if (replacement) {
+            set_add(&replacements, replacement);
+        }
     }
 
+    bool changed = replacements.len != 0;
     if (changed) {
-        ir_func_to_ssa(func); // Fix replacement variables back into SSA form.
+        ir_func_to_ssa_whitelist(func, &replacements);
     } else {
         func->enforce_ssa = true;
     }
-
+    set_clear(&replacements);
     return changed;
 }

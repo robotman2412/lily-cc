@@ -1,0 +1,16 @@
+function <forgotten_comb>
+    entry %entry
+    var %cond bool
+    arg %cond
+    var %result bool
+code %entry
+    jump (%loop)
+code %loop
+    branch (%test), %cond
+    jump (%set)
+code %set
+    jump (%test)
+code %test
+    %result = comb %loop false, %set true
+    branch (%loop), %result
+    return %result

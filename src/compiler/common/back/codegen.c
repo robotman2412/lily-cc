@@ -6,6 +6,7 @@
 #include "codegen.h"
 
 #include "backend.h"
+#include "bitops.h"
 #include "dead_code.h"
 #include "ir.h"
 #include "ir_interpreter.h"
@@ -45,11 +46,11 @@ static inline bool can_isel(ir_insn_t *insn) {
         case IR_INSN_LEA:
         case IR_INSN_LOAD:
         case IR_INSN_STORE:
-        case IR_INSN_ALLOCA: return true;
-        case IR_INSN_CALL:
-        case IR_INSN_RETURN:
+        case IR_INSN_ALLOCA:
         case IR_INSN_MEMCPY:
-        case IR_INSN_MEMSET: UNREACHABLE(); // Should already be eliminated.
+        case IR_INSN_MEMSET: return true;
+        case IR_INSN_CALL:
+        case IR_INSN_RETURN: UNREACHABLE(); // Should already be eliminated.
         case IR_INSN_CLOBBER:
         case IR_INSN_MACHINE:
         case IR_INSN_COMBINATOR:
@@ -368,6 +369,99 @@ static void cg_normalize_op_order(ir_insn_t *insn) {
     }
 }
 
+// Replace a `memcpy` pseudo-instruction with concrete instructions.
+static void cg_expand_memcpy(backend_profile_t *profile, ir_insn_t *insn) {
+    assert(insn->type == IR_INSN_MEMCPY);
+    assert(insn->operands_len == 3);
+    assert(insn->operands[0].type == IR_OPERAND_TYPE_MEM);
+    assert(insn->operands[1].type == IR_OPERAND_TYPE_MEM);
+    ir_memref_t dest = insn->operands[0].mem;
+    ir_memref_t src  = insn->operands[1].mem;
+
+    if (insn->operands[2].type == IR_OPERAND_TYPE_CONST) {
+        ir_const_t max = {.prim_type = insn->operands[2].iconst.prim_type, .const128 = ui128(UINT64_MAX)};
+        if (ir_calc2(IR_OP2_sgtu, insn->operands[2].iconst, max).constl) {
+            goto must_call;
+        }
+        uint64_t align_dest = 1;
+        if (dest.base_type == IR_MEMBASE_FRAME) {
+            align_dest = dest.base_frame->align | dest.offset;
+        }
+        uint64_t align_src = 1;
+        if (src.base_type == IR_MEMBASE_FRAME) {
+            align_src = src.base_frame->align | src.offset;
+        }
+        ir_prim_t copy_max_prim = IR_PRIM_i8 + lilycc_ctz64(align_dest | align_src);
+
+        ir_gen_memcpy(
+            IR_AFTER_INSN(insn),
+            dest,
+            src,
+            insn->operands[2].iconst.constl,
+            copy_max_prim,
+            profile->ptr_bits - LILY_8_BITS + IR_PRIM_i8,
+            true,
+            profile->is_big_endian
+        );
+    } else {
+    must_call:
+        ir_add_call(
+            IR_AFTER_INSN(insn),
+            IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memcpy")),
+            false,
+            (ir_retval_t){},
+            3,
+            insn->operands
+        );
+    }
+
+    ir_insn_delete(insn);
+}
+
+// Replace a `memset` pseudo-instruction with concrete instructions.
+static void cg_expand_memset(backend_profile_t *profile, ir_insn_t *insn) {
+    assert(insn->type == IR_INSN_MEMSET);
+    assert(insn->operands_len == 3);
+    assert(insn->operands[0].type == IR_OPERAND_TYPE_MEM);
+    assert(ir_operand_prim(insn->operands[1]) == IR_PRIM_i8);
+    ir_memref_t  dest = insn->operands[0].mem;
+    ir_operand_t fill = insn->operands[1];
+
+    if (insn->operands[2].type == IR_OPERAND_TYPE_CONST) {
+        ir_const_t max = {.prim_type = insn->operands[2].iconst.prim_type, .const128 = ui128(UINT64_MAX)};
+        if (ir_calc2(IR_OP2_sgtu, insn->operands[2].iconst, max).constl) {
+            goto must_call;
+        }
+        uint64_t align_dest = 1;
+        if (dest.base_type == IR_MEMBASE_FRAME) {
+            align_dest = dest.base_frame->align | dest.offset;
+        }
+        ir_prim_t copy_max_prim = IR_PRIM_i8 + lilycc_ctz64(align_dest);
+
+        ir_gen_memset(
+            IR_AFTER_INSN(insn),
+            dest,
+            fill,
+            insn->operands[2].iconst.constl,
+            copy_max_prim,
+            profile->ptr_bits - LILY_8_BITS + IR_PRIM_i8,
+            true
+        );
+    } else {
+    must_call:
+        ir_add_call(
+            IR_AFTER_INSN(insn),
+            IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memset")),
+            false,
+            (ir_retval_t){},
+            3,
+            insn->operands
+        );
+    }
+
+    ir_insn_delete(insn);
+}
+
 // Expand combinators back into separate assignments from predecessor code blocks.
 static void cg_expand_comb(ir_insn_t *insn) {
     if (insn->type != IR_INSN_COMBINATOR) {
@@ -401,6 +495,11 @@ static void cg_promote_var_0(backend_profile_t *profile, ir_var_t *var) {
     ir_prim_t min_uint  = (ir_prim_t)(profile->arith_min_bits - LILY_8_BITS) + IR_PRIM_i8;
     if (var->prim_type == IR_PRIM_bool) {
         var->prim_type = min_uint;
+        set_foreach(ir_insn_t, insn, &var->used_at) {
+            if (insn->type == IR_INSN_EXPR1 && insn->op1 == IR_OP1_bneg) {
+                insn->op1 = IR_OP1_seqz;
+            }
+        }
     } else if (!ir_prim_is_integer(var->prim_type)) {
         return;
     } else {
@@ -641,6 +740,20 @@ void codegen(backend_profile_t *profile, ir_func_t *func) {
     dlist_foreach_node(ir_code_t, code, &func->code_list) {
         dlist_foreach_node(ir_insn_t, insn, &code->insns) {
             cg_normalize_op_order(insn);
+        }
+    }
+
+    // Expand memcpy and memset sequences.
+    dlist_foreach_node(ir_code_t, code, &func->code_list) {
+        ir_insn_t *insn = (ir_insn_t *)code->insns.head;
+        while (insn) {
+            ir_insn_t *next = (ir_insn_t *)insn->node.next;
+            if (!profile->has_isel_memcpy && insn->type == IR_INSN_MEMCPY) {
+                cg_expand_memcpy(profile, insn);
+            } else if (!profile->has_isel_memset && insn->type == IR_INSN_MEMSET) {
+                cg_expand_memset(profile, insn);
+            }
+            insn = next;
         }
     }
 

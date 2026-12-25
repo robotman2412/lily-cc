@@ -8,6 +8,7 @@
 #include "ir_types.h"
 #include "unreachable.h"
 
+#include <stdint.h>
 #include <stdio.h>
 
 // Type of IR code placement location.
@@ -135,18 +136,32 @@ ir_insn_t *ir_add_epilogue(ir_insnloc_t loc);
 ir_insn_t *ir_add_mark_used_va(ir_insnloc_t loc, size_t operands_len, ...);
 
 // Add a memory filling intrinsic.
-// The fill value must be either u8 or s8.
+// The fill value must be i8.
 ir_insn_t *ir_add_memset(ir_insnloc_t loc, ir_memref_t dest, ir_operand_t fill, ir_operand_t size);
 // Add a memory copying intrinsic.
 ir_insn_t *ir_add_memcpy(ir_insnloc_t loc, ir_memref_t dest, ir_memref_t src, ir_operand_t size);
+
+// Add an inline memory fill into the IR; may generate multiple instructions.
+// May use uint stores of size up to `store_max_prim` for inline memset, or implicitly call `memset`.
+// The fill value must be i8.
+// Returns the last instruction created, or `NULL` if `len` is 0.
+ir_insn_t *ir_gen_memset(
+    ir_insnloc_t loc,
+    ir_memref_t  dest,
+    ir_operand_t fill,
+    uint64_t     len,
+    ir_prim_t    store_max_prim,
+    ir_prim_t    usize_prim,
+    bool         allow_implicit_call
+);
 // Add an optimized large memory write into the IR; may generate multiple instructions.
-// May use uint copies of size up to `copy_max_prim` for inline memcpy.
+// May use uint copies of size up to `copy_max_prim` for inline memcpy, or implicitly call `memcpy`.
 // Assumes that `size_prim` is the unsigned size type.
-// Returns the last instruction created.
+// Returns the last instruction created, or `NULL` if `len` is 0.
 ir_insn_t *ir_gen_memcpy_const(
     ir_insnloc_t loc,
-    void const  *src,
     ir_memref_t  dest,
+    void const  *src,
     size_t       len,
     ir_prim_t    copy_max_prim,
     ir_prim_t    usize_prim,
@@ -154,14 +169,14 @@ ir_insn_t *ir_gen_memcpy_const(
     bool         big_endian
 );
 // Add an inline memory copy into the IR; may generate multiple instructions.
-// May use uint copies of size up to `copy_max_prim` for inline memcpy.
+// May use uint copies of size up to `copy_max_prim` for inline memcpy, or implicitly call `memcpy`.
 // Assumes that `size_prim` is the unsigned size type.
-// Returns the last instruction created.
+// Returns the last instruction created, or `NULL` if `len` is 0.
 ir_insn_t *ir_gen_memcpy(
     ir_insnloc_t loc,
-    ir_memref_t  src,
     ir_memref_t  dest,
-    size_t       len,
+    ir_memref_t  src,
+    uint64_t     len,
     ir_prim_t    copy_max_prim,
     ir_prim_t    usize_prim,
     bool         allow_implicit_call,

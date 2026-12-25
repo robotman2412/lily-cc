@@ -147,6 +147,12 @@ struct backend_profile {
     uint32_t has_count_zeroes : 1;
     // Has insns for count count population (count ones).
     uint32_t has_count_ones   : 1;
+    // Has isel for inlined memset.
+    uint32_t has_isel_memset  : 1;
+    // Has isel for inlined memcpy.
+    uint32_t has_isel_memcpy  : 1;
+    // Is big-endian.
+    uint32_t is_big_endian    : 1;
 
     // Type of data that can be operated on in a register.
     // Setting a regclass to all 0 will cause the register not to be used by resource allocation.

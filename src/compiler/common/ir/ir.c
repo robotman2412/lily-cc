@@ -374,7 +374,7 @@ static void replace_phi_vars(ir_code_t *pred, ir_code_t *code, ir_var_t *from, i
             ir_combinator_t *binding = &insn->combinators[i];
             if (binding->pred == pred && binding->bind.type == IR_OPERAND_TYPE_VAR && binding->bind.var == from) {
                 ir_operand_t value = binding->bind;
-                value.var = to;
+                value.var          = to;
                 ir_insn_set_operand(insn, i, value);
             }
         }
@@ -1381,7 +1381,7 @@ ir_insn_t *ir_add_mark_used_va(ir_insnloc_t loc, size_t operands_len, ...) {
 
 
 // Add a memory filling intrinsic.
-// The fill value must be either u8 or s8.
+// The fill value must be i8.
 ir_insn_t *ir_add_memset(ir_insnloc_t loc, ir_memref_t dest, ir_operand_t fill, ir_operand_t size) {
     return ir_create_insn_va(loc, IR_INSN_MEMSET, false, (ir_retval_t){}, 3, IR_OPERAND_MEM(dest), fill, size);
 }
@@ -1400,18 +1400,108 @@ ir_insn_t *ir_add_memcpy(ir_insnloc_t loc, ir_memref_t dest, ir_memref_t src, ir
     );
 }
 
-// Implementation of `ir_add_memcpy_const` and `ir_add_memcpy`.
+// Add an inline memory fill into the IR; may generate multiple instructions.
+// May use uint stores of size up to `store_max_prim` for inline memset, or implicitly call `memset`.
+// The fill value must be i8.
+// Returns the last instruction created, or `NULL` if `len` is 0.
+ir_insn_t *ir_gen_memset(
+    ir_insnloc_t loc,
+    ir_memref_t  dest,
+    ir_operand_t fill,
+    uint64_t     len,
+    ir_prim_t    store_max_prim,
+    ir_prim_t    usize_prim,
+    bool         allow_implicit_call
+) {
+    if (ir_operand_prim(fill) != IR_PRIM_i8) {
+        fprintf(stderr, "BUG: ir_gen_memset requires an i8 fill value\n");
+        abort();
+    }
+    if (!len) {
+        return NULL;
+    }
+    if (len > UINT32_MAX / 4 && !allow_implicit_call) {
+        fprintf(
+            stderr,
+            "BUG: ir_gen_memset size is exceedingly large (%" PRIu64 " bytes); allowing implicit call\n",
+            len
+        );
+        allow_implicit_call = true;
+    }
+    if (allow_implicit_call && len > ir_prim_bits(store_max_prim)) {
+        return ir_add_memset(loc, dest, fill, IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .constl = len})));
+    }
+
+    ir_prim_t prim = store_max_prim;
+    while (ir_prim_size(prim) > len) {
+        prim--;
+    }
+
+    // Splat once at the widest store width. Multiplication by 0x0101... repeats the unsigned byte.
+    ir_func_t   *func  = ir_insnloc_code(loc)->func;
+    ir_operand_t splat = fill;
+    uint8_t      bytes[16];
+    if (prim != IR_PRIM_i8) {
+        bool constant = fill.type == IR_OPERAND_TYPE_CONST;
+        memset(bytes, constant ? (uint8_t)fill.iconst.constl : 1, ir_prim_size(prim));
+        splat = IR_OPERAND_CONST(ir_const_from_blob(prim, bytes, false));
+        if (!constant) {
+            ir_var_t *wide = ir_var_create(func, prim, NULL);
+            ir_var_t *tmp  = ir_var_create(func, prim, NULL);
+            loc            = IR_AFTER_INSN(ir_add_expr1(loc, IR_RETVAL_VAR(wide), IR_OP1_zeroext, fill));
+            loc   = IR_AFTER_INSN(ir_add_expr2(loc, IR_RETVAL_VAR(tmp), IR_OP2_mul, IR_OPERAND_VAR(wide), splat));
+            splat = IR_OPERAND_VAR(tmp);
+        }
+    }
+
+    ir_insn_t *last = NULL;
+    while (len) {
+        while (ir_prim_size(prim) > len) {
+            prim--;
+        }
+        if (prim == IR_PRIM_i8) {
+            splat = fill;
+        } else if (prim != ir_operand_prim(splat)) {
+            if (fill.type == IR_OPERAND_TYPE_CONST) {
+                splat = IR_OPERAND_CONST(ir_const_from_blob(prim, bytes, false));
+            } else {
+                ir_var_t *tmp = ir_var_create(func, prim, NULL);
+                loc           = IR_AFTER_INSN(ir_add_expr1(loc, IR_RETVAL_VAR(tmp), IR_OP1_zeroext, splat));
+                splat         = IR_OPERAND_VAR(tmp);
+            }
+        }
+        dest.data_type  = prim;
+        last            = ir_add_store(loc, splat, dest);
+        loc             = IR_AFTER_INSN(last);
+        dest.offset    += ir_prim_size(prim);
+        len            -= ir_prim_size(prim);
+    }
+    return last;
+}
+
+// Implementation of `ir_gen_memcpy_const` and `ir_gen_memcpy`.
 static ir_insn_t *ir_gen_memcpy_impl(
     ir_insnloc_t loc,
-    void const  *src,
     ir_memref_t  dest,
-    size_t       len,
+    void const  *src,
+    uint64_t     len,
     ir_prim_t    copy_max_prim,
     ir_prim_t    usize_prim,
     bool         allow_implicit_call,
     bool         big_endian,
     bool         is_const
 ) {
+    if (len == 0) {
+        return NULL;
+    } else if (len > UINT32_MAX / 4 && !allow_implicit_call) {
+        fprintf(
+            stderr,
+            "BUG: ir_gen_memcpy size is exceedingly large (%" PRIu64 " bytes); "
+            "allowing implicit call to memcpy despite frontend request not to",
+            len
+        );
+        allow_implicit_call = true;
+    }
     ir_func_t *func = ir_insnloc_code(loc)->func;
 
     // How many pairs of load -> store would be generated for inline memcpy.
@@ -1438,10 +1528,10 @@ static ir_insn_t *ir_gen_memcpy_impl(
 
     // Decided inline memcpy is better.
     ir_insn_t *last = NULL;
-    for (size_t i = 0; i < len;) {
+    for (uint64_t i = 0; i < len;) {
         // Determine the largest possible copy primitive here.
         ir_prim_t copy_prim;
-        size_t    max_bytes = len - i;
+        uint64_t  max_bytes = len - i;
         if (max_bytes > ir_prim_size(copy_max_prim)) {
             max_bytes = ir_prim_size(copy_max_prim);
         }
@@ -1487,15 +1577,15 @@ static ir_insn_t *ir_gen_memcpy_impl(
 // Returns the last instruction created.
 ir_insn_t *ir_gen_memcpy_const(
     ir_insnloc_t loc,
-    void const  *src,
     ir_memref_t  dest,
+    void const  *src,
     size_t       len,
     ir_prim_t    copy_max_prim,
     ir_prim_t    usize_prim,
     bool         allow_implicit_call,
     bool         big_endian
 ) {
-    return ir_gen_memcpy_impl(loc, src, dest, len, copy_max_prim, usize_prim, allow_implicit_call, big_endian, true);
+    return ir_gen_memcpy_impl(loc, dest, src, len, copy_max_prim, usize_prim, allow_implicit_call, big_endian, true);
 }
 
 // Add an optimized memory copy into the IR; may generate multiple instructions.
@@ -1504,15 +1594,15 @@ ir_insn_t *ir_gen_memcpy_const(
 // Returns the last instruction created.
 ir_insn_t *ir_gen_memcpy(
     ir_insnloc_t loc,
-    ir_memref_t  src,
     ir_memref_t  dest,
+    ir_memref_t  src,
     size_t       len,
     ir_prim_t    copy_max_prim,
     ir_prim_t    usize_prim,
     bool         allow_implicit_call,
     bool         big_endian
 ) {
-    return ir_gen_memcpy_impl(loc, &src, dest, len, copy_max_prim, usize_prim, allow_implicit_call, big_endian, false);
+    return ir_gen_memcpy_impl(loc, dest, &src, len, copy_max_prim, usize_prim, allow_implicit_call, big_endian, false);
 }
 
 

@@ -6,6 +6,7 @@
 #include "c_lower.h"
 
 #include "arith128.h"
+#include "bitops.h"
 #include "c_compiler.h"
 #include "c_ir.h"
 #include "c_prim.h"
@@ -228,15 +229,22 @@ static c_lower_expr_t c_lower_expr_value_comp_const(
     if (!c_type_get_size(cc, value->type, &size, &align)) {
         UNREACHABLE();
     }
-    ir_frame_t *frame = ir_frame_create(code->func, size, align, NULL);
 
-    ir_prim_t usize_prim = c_type_to_ir_type(cc, C_TYPE_FROM_PRIM(cc->options.size_type));
+    ir_prim_t usize_prim    = c_type_to_ir_type(cc, C_TYPE_FROM_PRIM(cc->options.size_type));
+    ir_prim_t copy_max_prim = IR_PRIM_i8 + lilycc_ctz64(align);
+    if (copy_max_prim > usize_prim) {
+        copy_max_prim = usize_prim;
+    }
+
+    // TODO: Emit global constants instead of storing on the stack.
+
+    ir_frame_t *frame = ir_frame_create(code->func, size, align, NULL);
     ir_gen_memcpy_const(
         IR_APPEND(code),
-        value->blob,
         IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(frame)),
+        value->blob,
         size,
-        usize_prim,
+        copy_max_prim,
         usize_prim,
         true,
         cc->options.big_endian
@@ -316,6 +324,11 @@ c_lower_expr_t c_lower_expr_call(c_compiler_t *cc, ir_code_t *code, c_lower_scop
 
         if (ir_operand_prim(arg.val) < IR_N_PRIM) {
             vec_push(&operands, load_prim(cc, code, arg.val));
+        } else if (call->args.arr[i]->common.type.prim == C_COMP_ARRAY) {
+            assert(arg.val.type == IR_OPERAND_TYPE_MEM);
+            ir_var_t *addr = ir_var_create(code->func, usize_prim, NULL);
+            ir_add_lea(IR_APPEND(code), IR_RETVAL_VAR(addr), arg.val.mem);
+            vec_push(&operands, IR_OPERAND_VAR(addr));
         } else {
             assert(arg.val.type == IR_OPERAND_TYPE_MEM);
             uint64_t size, align;
@@ -332,6 +345,7 @@ c_lower_expr_t c_lower_expr_call(c_compiler_t *cc, ir_code_t *code, c_lower_scop
                     .const128  = ui128(size),
                 }))
             );
+            vec_push(&operands, IR_OPERAND_STRUCT(frame));
         }
     }
 
@@ -801,11 +815,12 @@ ir_code_t *c_lower_stmt_for(c_compiler_t *cc, ir_code_t *code, c_lower_scope_t *
     if (for_loop->init) {
         code = c_lower_stmt(cc, code, &nested_scope, for_loop->init);
     }
+    ir_add_jump(IR_APPEND(code), check);
 
-    if (for_loop->cond) {
+    if (!for_loop->cond) {
         ir_add_jump(IR_APPEND(check), body);
     } else {
-        c_lower_expr_t cond = c_lower_expr(cc, code, &nested_scope, for_loop->cond);
+        c_lower_expr_t cond = c_lower_expr(cc, check, &nested_scope, for_loop->cond);
         code                = cond.code;
         cond.val            = load_prim(cc, code, cond.val);
         ir_var_t *condvar   = ir_var_create(code->func, IR_PRIM_bool, NULL);
@@ -1142,7 +1157,16 @@ static ir_code_t *c_lower_decl(c_compiler_t *cc, ir_code_t *code, c_lower_scope_
             );
 
         } else {
-            init.val = load_prim(cc, code, init.val);
+            if (decl->init->common.type.prim == C_COMP_ARRAY) {
+                // Array decay into initializer.
+                assert(init.val.type == IR_OPERAND_TYPE_MEM);
+                ir_prim_t usize_prim = c_type_to_ir_type(cc, C_TYPE_FROM_PRIM(cc->options.size_type));
+                ir_var_t *ptr        = ir_var_create(code->func, usize_prim, NULL);
+                ir_add_lea(IR_APPEND(code), IR_RETVAL_VAR(ptr), init.val.mem);
+                init.val = IR_OPERAND_VAR(ptr);
+            } else {
+                init.val = load_prim(cc, code, init.val);
+            }
             ir_add_store(IR_APPEND(code), init.val, IR_MEMREF(ir_operand_prim(init.val), IR_BADDR_FRAME(frame)));
         }
     }

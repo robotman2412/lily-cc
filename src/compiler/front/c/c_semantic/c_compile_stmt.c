@@ -309,7 +309,7 @@ cir_stmt_t *c_compile_stmt_def(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_t
                 c_ast_init_decl_t const *decl = decls->arr[i];
                 if (spec_qual_type.qual.s_typedef) {
                     c_ast_ident_t const *name;
-                    c_type_t             type = c_compile_type(cc, scope, spec_qual_type, decl->decl, &name);
+                    c_type_t type = c_compile_type(cc, scope, c_type_clone(spec_qual_type), decl->decl, &name);
                     if (!c_type_is_valid(type)) {
                         continue;
                     }

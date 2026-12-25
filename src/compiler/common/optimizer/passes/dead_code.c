@@ -90,7 +90,7 @@ bool opt_unused_frames(ir_func_t *func) {
     ir_frame_t *frame   = (ir_frame_t *)func->frames_list.head;
     while (frame) {
         ir_frame_t *next = (ir_frame_t *)frame->node.next;
-        if (!frame->ref_at.len && frame->arg_index < 0) {
+        if (!frame->ref_at.len && frame->arg_index < 0 && frame != func->call_frame && frame != func->link_frame) {
             ir_frame_delete(frame);
             deleted = true;
         }
@@ -116,7 +116,7 @@ static void merge_code(ir_code_t *first, ir_code_t *second) {
         assert(last_jmp->operands[1].iconst.prim_type == IR_PRIM_bool);
         assert(last_jmp->operands[1].iconst.constl & 1);
     }
-    ir_insn_delete((ir_insn_t *)last_jmp);
+    ir_insn_delete(last_jmp);
 
     // Transfer all instructions from second to first.
     dlist_foreach_node(ir_insn_t, insn, &second->insns) {

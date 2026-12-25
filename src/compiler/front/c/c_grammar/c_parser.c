@@ -933,7 +933,12 @@ static c_ast_decl_t *c_parse_ddecl(c_parser_t *ctx, bool allows_name, bool is_ty
     } else if (peek.type != TOKENTYPE_OTHER || (peek.subtype != C_TKN_LBRAC && peek.subtype != C_TKN_LPAR)) {
         // Garbaj.
         pos_t pos = peek.pos;
-        cctx_diagnostic(ctx->tkn_ctx->cctx, peek.pos, DIAG_ERR, "Expected ( or [");
+        cctx_diagnostic(
+            ctx->tkn_ctx->cctx,
+            peek.pos,
+            DIAG_ERR,
+            allows_name ? "Expected declaration" : "Expected type name"
+        );
         tkn_delete(tkn_next(ctx->tkn_ctx));
         pos.len = 0;
         return c_ast_decl_create_garbage(c_ast_garbage_create(pos));

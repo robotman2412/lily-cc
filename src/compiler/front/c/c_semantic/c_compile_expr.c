@@ -1001,31 +1001,38 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
     }
     vec_c_func_arg_t const *type_args = &func_type.extra->func_type->args;
 
-    if (args.len != type_args->len) {
-        cctx_diagnostic(
-            cc->cctx,
-            call->pos,
-            DIAG_ERR,
-            "Function expects %zu argument(s), got %zu",
-            type_args->len,
-            args.len
-        );
-        goto error;
-    }
+    // Function types such as `void foo()` before C23 are said to have incomlpete arguments;
+    // unless another declaration specifies the arguments, the compiler cannot type-check them.
+    if (func_type.extra->func_type->args_incomplete) {
+        if (args.len != type_args->len) {
+            cctx_diagnostic(
+                cc->cctx,
+                call->pos,
+                DIAG_ERR,
+                "Function expects %zu argument(s), got %zu",
+                type_args->len,
+                args.len
+            );
+            goto error;
+        }
 
-    // Type-check each argument and insert an implicit cast where the type differs.
-    for (size_t i = 0; i < args.len; i++) {
-        cir_expr_t *arg = args.arr[i];
-        if (!c_type_is_identical(arg->common.type, arg->common.type, false)) {
-            args.arr[i] = raw_cast(cc, arg->common.pos, c_type_clone(type_args->arr[i].type), arg);
-            if (args.arr[i] == NULL) {
+        // Type-check each argument and insert an implicit cast where the type differs.
+        for (size_t i = 0; i < args.len; i++) {
+            c_type_ref_t expect = type_args->arr[i].type;
+            cir_expr_t  *arg    = args.arr[i];
+            if (!c_type_is_compatible(arg->common.type, expect)) {
+                cctx_diagnostic(cc->cctx, arg->common.pos, DIAG_ERR, "Incompatible argument type");
                 errors = true;
+            } else if (!c_type_is_identical(arg->common.type, arg->common.type, false)) {
+                args.arr[i] = raw_cast(cc, arg->common.pos, c_type_clone(expect), arg);
+                if (args.arr[i] == NULL) {
+                    errors = true;
+                }
             }
         }
-    }
-
-    if (errors) {
-        goto error;
+        if (errors) {
+            goto error;
+        }
     }
 
     return cir_expr_create_call(cir_call_create(
@@ -1409,8 +1416,7 @@ static void c_init_cursor_next(c_compiler_t *cc, c_init_cursor_t *cursor) {
     }
 }
 
-cir_expr_t *
-    c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim) {
+cir_expr_t *c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim) {
     // Handle nested compound initializers.
     bool warn_excess = true;
     int  warn_braces = 0;

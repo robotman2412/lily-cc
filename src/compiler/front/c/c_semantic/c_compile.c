@@ -834,7 +834,37 @@ c_type_opt_t c_compile_type(
                 vec_push(&func->args, arg);
             }
 
+            if (func->args.len == 0 && cc->options.c_std < C_STD_C23) {
+                next.extra->func_type->args_incomplete = true;
+            } else if (func->args.len == 1 && func->args.arr[0].type.prim == C_PRIM_VOID) {
+                if (func->args.arr[0].type.qual.val != 0) {
+                    cctx_diagnostic(
+                        cc->cctx,
+                        decl->decl_func->params->items.arr[0]->pos,
+                        DIAG_ERR,
+                        "Qualifiers not allowed here"
+                    );
+                }
+                c_type_delete(func->args.arr[0].type);
+                vec_clear(&func->args);
+            }
+
+            for (size_t i = 0; i < func->args.len; i++) {
+                if (func->args.arr[i].type.prim == C_PRIM_VOID) {
+                    cctx_diagnostic(
+                        cc->cctx,
+                        decl->decl_func->params->items.arr[i]->pos,
+                        DIAG_ERR,
+                        "Argument type must not be void"
+                    );
+                    errors = true;
+                }
+            }
+
             if (errors) {
+                for (size_t i = 0; i < func->args.len; i++) {
+                    c_type_delete(func->args.arr[i].type);
+                }
                 c_type_delete(cur);
                 return C_TYPE_INVALID;
             }

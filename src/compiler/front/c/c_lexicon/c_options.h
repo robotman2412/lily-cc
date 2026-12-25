@@ -19,7 +19,7 @@ typedef struct c_options c_options_t;
 // C compiler options.
 struct c_options {
     // Current C standard.
-    int      c_std;
+    long     c_std;
     // GNU extensions are enabled.
     uint32_t gnu_ext_enable : 1;
     // Char is signed by default.

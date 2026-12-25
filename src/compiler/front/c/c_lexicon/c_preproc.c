@@ -255,7 +255,7 @@ static void c_preproc_builtin_macros(c_preproc_t *pre) {
     c_preproc_fmt_builtin_macro(pre, "__STDC__=1");
 
     // __STDC_VERSION__
-    c_preproc_fmt_builtin_macro(pre, "__STDC_VERSION__=%dL", pre->shared->options->c_std);
+    c_preproc_fmt_builtin_macro(pre, "__STDC_VERSION__=%ldL", pre->shared->options->c_std);
 
     // __has_attribute
     // c_preproc_fmt_builtin_macro(pre, "__has_attribute=__has_attribute");

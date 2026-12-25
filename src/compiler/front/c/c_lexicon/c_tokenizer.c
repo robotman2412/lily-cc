@@ -167,7 +167,7 @@ static token_t c_tkn_pre_number(tokenizer_t *ctx) {
 
 // Convert preprocessing number token to C number token.
 // TODO: Convert to options, gate binary behind C23 || gnu extension flag, gate _x128 behind Lily-CC extension flag.
-token_t c_tkn_conv_number(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
+token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
     i128_t val      = I128_ZERO;
     bool   hasdat   = false;
     bool   toolarge = false;
@@ -542,7 +542,7 @@ static int c_str_conv_octal(cctx_t *cctx, token_t const *pre_tkn, tknoff_t *off,
 }
 
 // Convert preprocessing string token to C string token.
-token_t c_tkn_conv_str(cctx_t *cctx, int c_std, token_t const *pre_tkn) {
+token_t c_tkn_conv_str(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
     (void)c_std;
     size_t cap     = 32;
     size_t len     = 0;
@@ -1029,7 +1029,7 @@ retry:
 
 // Try to find the matching C keyword.
 // Returns C_N_KEYWS if not a keyword in the current C standard.
-c_keyw_t c_keyw_get(int c_std, char const *name) {
+c_keyw_t c_keyw_get(long c_std, char const *name) {
     array_binsearch_t res = array_binsearch(c_keywords, sizeof(char *), C_N_KEYWS, name, keyw_comp);
     if (res.found && c_keyw_since[res.index] <= c_std) {
         return res.index;

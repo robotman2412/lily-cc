@@ -163,6 +163,8 @@ struct c_func_arg {
 struct c_func_type {
     c_type_t         returns;
     vec_c_func_arg_t args;
+    // Arguments are incomplete (as in `void foo()` but not `void foo(void)`).
+    bool             args_incomplete;
 };
 
 // Extra type data for non-primitives.

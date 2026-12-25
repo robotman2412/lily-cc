@@ -458,7 +458,7 @@ ir_insn_t *rv_xabi_call(backend_profile_t *profile, ir_insn_t *call_insn) {
     if (call_dest.mem.base_type == IR_MEMBASE_REG || call_dest.mem.base_type == IR_MEMBASE_VAR) {
         proto = &rv_insn_jalr;
     } else {
-        proto = &rv_insn_jal;
+        proto = &rv_insn_call;
     }
     ir_insn_t *new_node = ir_add_mach_insn(cc.loc, false, (ir_retval_t){}, proto, 1, (ir_operand_t const[]){call_dest});
     new_node->flags |= IR_INSN_FLAG_NOREORDER;

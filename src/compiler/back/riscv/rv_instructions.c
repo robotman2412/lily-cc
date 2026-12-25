@@ -96,7 +96,8 @@ void rv_asm_print_insn(backend_profile_t *profile, ir_insn_t const *insn, FILE *
         case RV_ENC_BITS:
         case RV_ENC_PSEUDO_RET:
         case RV_ENC_PSEUDO_J:
-        case RV_ENC_PSEUDO_JR: force_ret = false; break;
+        case RV_ENC_PSEUDO_JR:
+        case RV_ENC_PSEUDO_CALL: force_ret = false; break;
     }
     if (proto == &rv_insn_jal || proto == &rv_insn_jalr) {
         force_ret = false;

@@ -55,6 +55,8 @@ typedef enum {
     RV_ENC_PSEUDO_JR,
     // The `la` pseudo-instruction.
     RV_ENC_PSEUDO_LA,
+    // The `call` pseudo-instruction.
+    RV_ENC_PSEUDO_CALL,
 } rv_enc_type_t;
 
 

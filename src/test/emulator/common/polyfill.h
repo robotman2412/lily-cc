@@ -24,7 +24,7 @@ void fmt_llong(long long v);
 
 // Test case functions.
 
-int  check_exit_status();
+int  check_exit_status(void);
 void check_arith_uint8_t_impl(int line, bool is_const, uint8_t lhs, uint8_t rhs, uint8_t result, uint8_t expect);
 void check_arith_uint16_t_impl(int line, bool is_const, uint16_t lhs, uint16_t rhs, uint16_t result, uint16_t expect);
 void check_arith_uint32_t_impl(int line, bool is_const, uint32_t lhs, uint32_t rhs, uint32_t result, uint32_t expect);
@@ -41,3 +41,8 @@ void exit(int status);
 void  *memcpy(void *dest, void const *src, size_t len);
 void  *memset(void *dest, int val, size_t len);
 size_t strlen(char const *str);
+
+void *malloc(size_t size);
+void *calloc(size_t nmemb, size_t size);
+void *realloc(void *p, size_t newsize);
+void  free(void *p);

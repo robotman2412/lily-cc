@@ -59,6 +59,7 @@ RV_INSN_PSEUDO( ret,     RV_ENC_PSEUDO_RET)
 RV_INSN_PSEUDO( j,       RV_ENC_PSEUDO_J)
 RV_INSN_PSEUDO( jr,      RV_ENC_PSEUDO_JR)
 RV_INSN_PSEUDO( la,      RV_ENC_PSEUDO_LA)
+RV_INSN_PSEUDO( call,    RV_ENC_PSEUDO_CALL)
 
 /* ==== RV32I instructions ==== */
 

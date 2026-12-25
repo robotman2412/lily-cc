@@ -2,6 +2,7 @@ test_cases = [
     'empty',
     'int-arithmetic',
     'printing',
+    'string-builder',
 ]
 
 riscv_gcc = find_program('riscv64-linux-gnu-gcc', required: false)

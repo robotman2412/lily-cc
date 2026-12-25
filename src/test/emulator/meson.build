@@ -2,6 +2,7 @@ test_cases = [
     'empty',
     'int-arithmetic',
     'printing',
+    'sort',
     'string-builder',
 ]
 

@@ -46,3 +46,8 @@ void *malloc(size_t size);
 void *calloc(size_t nmemb, size_t size);
 void *realloc(void *p, size_t newsize);
 void  free(void *p);
+
+int rand(void);
+
+// Deliberately left with incomplete arguments because Lily-CC doesn't support variadics yet.
+int printf();

@@ -20,7 +20,7 @@ void string_append(struct string_builder *builder, char *append) {
     builder->buffer[builder->length]  = 0;
 }
 
-int main(int argc, char **argv) {
+int main() {
     struct string_builder builder = {};
 
     string_append(&builder, "This C-string\n");
@@ -30,5 +30,6 @@ int main(int argc, char **argv) {
     string_append(&builder, "");
     print_str(builder.buffer);
 
+    free(builder.buffer);
     return 0;
 }

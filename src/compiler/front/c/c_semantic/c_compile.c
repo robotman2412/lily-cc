@@ -202,6 +202,15 @@ cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_
         errors = true;
     }
 
+    if (!errors) {
+        cir_decl_t *decl = cir_decl_create(name->pos, c_type_clone(type), lilycc_strdup(name->name), NULL);
+
+        if (!cir_scope_add_decl(cc->cctx, scope, decl)) {
+            cir_decl_delete(decl);
+            errors = true;
+        }
+    }
+
     cir_scope_t   *func_scope = cir_scope_create(CIR_SCOPE_FUNC, scope);
     vec_cir_stmt_t body       = {0};
 

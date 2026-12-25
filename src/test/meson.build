@@ -78,6 +78,7 @@ test_components = {
             'tokenizer/errors',
             'compiler/exprs',
             'compiler/types',
+            'compiler/function_types',
             'compiler/static_assert',
             'parser/expr_prefix',
             'parser/expr_basic',

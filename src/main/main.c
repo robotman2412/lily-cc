@@ -25,6 +25,8 @@ static bool           optimize        = false;
 static opt_level_t    opt_level       = OPT_LEVEL_2;
 static vec_opt_pass_t selected_passes = VEC_INIT;
 static bool           emit_ir         = false;
+static bool           dump_ast        = false;
+static bool           dump_cir        = false;
 static bool           selected        = false;
 static bool           ssa             = false;
 
@@ -86,6 +88,8 @@ static void print_help(char const *program) {
         "      --list-passes   List available passes and exit\n"
         "      --pass-info=ID  Describe a pass and its optimization levels, then exit\n"
         "      --emit-ir       Emit IR instead of assembly\n"
+        "      --dump-ast      Dump the C AST instead of compiling\n"
+        "      --dump-cir      Dump the C IR instead of compiling\n"
         "      --ssa           Convert to SSA form\n"
         "  -x, --input-language=LANG\n"
         "                      Input language for all files: c, ir, or auto (default)\n"
@@ -166,9 +170,15 @@ static void compile_c(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) 
     c_parser_t       *pctx = c_parser_create(cc, tctx);
     // While not EOF, keep parsing and compiling stuff.
     c_ast_def_list_t *ast  = c_parse(pctx);
-    cir_trans_unit_t *tu   = c_compile(cc, ast);
+    if (dump_ast) {
+        c_ast_def_list_dbg(ast, 0, stdout);
+    }
+    cir_trans_unit_t *tu = c_compile(cc, ast);
+    if (dump_cir) {
+        cir_trans_unit_dbg(tu, 0, stdout);
+    }
 
-    if (cctx->n_err == 0) {
+    if (cctx->n_err == 0 && !dump_ast && !dump_cir) {
         for (size_t i = 0; i < tu->units.len; i++) {
             if (tu->units.arr[i]->tag != CIR_UNIT_FUNC) {
                 continue;
@@ -257,6 +267,8 @@ int main(int argc, char **argv) {
         {"pass-info", required_argument, NULL, 'P'},
         {"passes", required_argument, NULL, 'p'},
         {"emit-ir", no_argument, NULL, 'i'},
+        {"dump-ast", no_argument, NULL, 'a'},
+        {"dump-cir", no_argument, NULL, 'R'},
         {"ssa", no_argument, NULL, 's'},
         {"input-language", required_argument, NULL, 'x'},
         {NULL, 0, NULL, 0},
@@ -300,6 +312,8 @@ int main(int argc, char **argv) {
                 }
                 break;
             case 'i': emit_ir = true; break;
+            case 'a': dump_ast = true; break;
+            case 'R': dump_cir = true; break;
             case 'p':
                 if (!select_passes(optarg)) {
                     vec_clear(&selected_passes);

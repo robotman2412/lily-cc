@@ -178,14 +178,14 @@ static c_expansion_t c_proc_macro_line(c_preproc_t *pre, vec_macro_arg_t const *
 
     token_t peek = c_preproc_raw_peek(pre->root);
 
-    int cap = snprintf(NULL, 0, "%d", peek.pos.line);
+    int cap = snprintf(NULL, 0, "%d", peek.pos.line + 1);
     if (cap < 0) {
         perror("snprintf");
         abort();
     }
     cap       += 1;
     char *buf  = lilycc_malloc(cap);
-    int   len  = snprintf(buf, cap, "%d", peek.pos.line);
+    int   len  = snprintf(buf, cap, "%d", peek.pos.line + 1);
 
     token_t tkn = {
         .pos        = {0},

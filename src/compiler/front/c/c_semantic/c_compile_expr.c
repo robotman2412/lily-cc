@@ -163,7 +163,7 @@ static c_prim_t usual_arith_conv(c_compiler_t *cc, c_type_ref_t type, c_type_ref
 
             // Effectively, we must convert to whichever type can represent all values of the other.
             // If not possible, (i.e. same rank in IR types), convert to the unsigned type.
-            if (u_ir_prim == s_ir_prim + 1) {
+            if (u_ir_prim == s_ir_prim) {
                 // Same rank in IR types; use the unsigned type.
                 return u_prim;
             } else {
@@ -840,8 +840,14 @@ cir_expr_t *c_compile_expr_prefix(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
             return expand_calc(cc, expr->pos, CIR_CALC_EQ, val, zero, false);
         }
         case C_TKN_NOT: { // Bitwise NOT `~expr`
-            cir_expr_t *mask = c_compile_synth_iconst(cc, expr->pos, prim, UI128_MAX);
-            return expand_calc(cc, expr->pos, CIR_CALC_BXOR, val, mask, false);
+            c_prim_t conv = usual_arith_conv(cc, val->common.type, C_TYPE_INVALID);
+            assert(conv != C_N_PRIM); // Should always be possible.
+            cir_expr_t *cast = raw_cast(cc, expr->pos, C_TYPE_FROM_PRIM(conv), val);
+            if (!cast) {
+                return NULL;
+            }
+            cir_expr_t *mask = c_compile_synth_iconst(cc, expr->pos, cast->common.type.prim, UI128_MAX);
+            return expand_calc(cc, expr->pos, CIR_CALC_BXOR, cast, mask, false);
         }
         case C_TKN_INC:   // Pre-increment `++expr`
         case C_TKN_DEC: { // Pre-decrement `--expr`
@@ -981,7 +987,12 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
         if (!arg) {
             errors = true;
         } else {
-            vec_push(&args, arg);
+            arg = array_decay(cc, arg);
+            if (!arg) {
+                errors = true;
+            } else {
+                vec_push(&args, arg);
+            }
         }
     }
 
@@ -1003,7 +1014,7 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
 
     // Function types such as `void foo()` before C23 are said to have incomlpete arguments;
     // unless another declaration specifies the arguments, the compiler cannot type-check them.
-    if (func_type.extra->func_type->args_incomplete) {
+    if (!func_type.extra->func_type->args_incomplete) {
         if (args.len != type_args->len) {
             cctx_diagnostic(
                 cc->cctx,
@@ -1023,7 +1034,7 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
             if (!c_type_is_compatible(arg->common.type, expect)) {
                 cctx_diagnostic(cc->cctx, arg->common.pos, DIAG_ERR, "Incompatible argument type");
                 errors = true;
-            } else if (!c_type_is_identical(arg->common.type, arg->common.type, false)) {
+            } else if (!c_type_is_identical(arg->common.type, expect, false)) {
                 args.arr[i] = raw_cast(cc, arg->common.pos, c_type_clone(expect), arg);
                 if (args.arr[i] == NULL) {
                     errors = true;

@@ -1,5 +1,9 @@
 test_cases = [
     'empty',
+    # 'control-flow',
+    'crc32',
+    'doubly-linked-list',
+    'int-unary',
     'int-arithmetic',
     'printing',
     'sort',

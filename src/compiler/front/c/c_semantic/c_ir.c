@@ -1083,6 +1083,13 @@ void cir_scope_dbg(cir_scope_t const *scope, int indent, FILE *to) {
     }
 }
 
+static void cir_pos_dbg(pos_t const *pos, FILE *to) {
+    if (pos->srcfile && pos->srcfile->name) {
+        fprintf(to, " @ %s:%d:%d", pos->srcfile->name, pos->line + 1, pos->col + 1);
+    }
+    fputc('\n', to);
+}
+
 void cir_scope_val_dbg(cir_scope_val_t const *scope_val, int indent, FILE *to) {
     indent++;
     fputs("scope_val:", to);
@@ -1091,13 +1098,8 @@ void cir_scope_val_dbg(cir_scope_val_t const *scope_val, int indent, FILE *to) {
         case CIR_SCOPE_VAL_FUNC: fprintf(to, "func %p\n", scope_val->func); break;
 
         case CIR_SCOPE_VAL_ENUM_CONST:
-            fprintf(
-                to,
-                "enum_const @ %s:%d:%d\n",
-                scope_val->enum_const->pos.srcfile->name,
-                scope_val->enum_const->pos.line + 1,
-                scope_val->enum_const->pos.col + 1
-            );
+            fputs("enum_const", to);
+            cir_pos_dbg(&scope_val->enum_const->pos, to);
 
             pindent(indent, to);
             fputs("prim: ", to);
@@ -1114,13 +1116,8 @@ void cir_scope_val_dbg(cir_scope_val_t const *scope_val, int indent, FILE *to) {
 
 void cir_typedef_dbg(cir_typedef_t const *cir_typedef, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "decl @ %s:%d:%d\n",
-        cir_typedef->pos.srcfile->name,
-        cir_typedef->pos.line + 1,
-        cir_typedef->pos.col + 1
-    );
+    fputs("decl", to);
+    cir_pos_dbg(&cir_typedef->pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1131,7 +1128,8 @@ void cir_typedef_dbg(cir_typedef_t const *cir_typedef, int indent, FILE *to) {
 
 void cir_const_dbg(cir_const_t const *iconst, int indent, FILE *to) {
     indent++;
-    fprintf(to, "const @ %s:%d:%d\n", iconst->pos.srcfile->name, iconst->pos.line + 1, iconst->pos.col + 1);
+    fputs("const", to);
+    cir_pos_dbg(&iconst->pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1146,13 +1144,8 @@ void cir_const_dbg(cir_const_t const *iconst, int indent, FILE *to) {
 
 void cir_comp_const_dbg(cir_comp_const_t const *comp_const, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "comp_const @ %s:%d:%d\n",
-        comp_const->pos.srcfile->name,
-        comp_const->pos.line + 1,
-        comp_const->pos.col + 1
-    );
+    fputs("comp_const", to);
+    cir_pos_dbg(&comp_const->pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1174,13 +1167,8 @@ void cir_comp_store_dbg(cir_comp_store_t const *comp_store, int indent, FILE *to
 
 void cir_comp_value_dbg(cir_comp_value_t const *comp_value, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "comp_value @ %s:%d:%d\n",
-        comp_value->pos.srcfile->name,
-        comp_value->pos.line + 1,
-        comp_value->pos.col + 1
-    );
+    fputs("comp_value", to);
+    cir_pos_dbg(&comp_value->pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1220,13 +1208,8 @@ void cir_value_dbg(cir_value_t const *value, int indent, FILE *to) {
 
 void cir_call_dbg(cir_call_t const *call, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "call @ %s:%d:%d\n",
-        call->common.pos.srcfile->name,
-        call->common.pos.line + 1,
-        call->common.pos.col + 1
-    );
+    fputs("call", to);
+    cir_pos_dbg(&call->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1250,13 +1233,8 @@ void cir_call_dbg(cir_call_t const *call, int indent, FILE *to) {
 
 void cir_cast_dbg(cir_cast_t const *cast, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "cast @ %s:%d:%d\n",
-        cast->common.pos.srcfile->name,
-        cast->common.pos.line + 1,
-        cast->common.pos.col + 1
-    );
+    fputs("cast", to);
+    cir_pos_dbg(&cast->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1274,13 +1252,8 @@ void cir_cast_dbg(cir_cast_t const *cast, int indent, FILE *to) {
 
 void cir_ternary_dbg(cir_ternary_t const *ternary, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "ternary @ %s:%d:%d\n",
-        ternary->common.pos.srcfile->name,
-        ternary->common.pos.line + 1,
-        ternary->common.pos.col + 1
-    );
+    fputs("ternary", to);
+    cir_pos_dbg(&ternary->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1306,13 +1279,8 @@ void cir_ternary_dbg(cir_ternary_t const *ternary, int indent, FILE *to) {
 
 void cir_calc_dbg(cir_calc_t const *calc, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "calc @ %s:%d:%d\n",
-        calc->common.pos.srcfile->name,
-        calc->common.pos.line + 1,
-        calc->common.pos.col + 1
-    );
+    fputs("calc", to);
+    cir_pos_dbg(&calc->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1358,13 +1326,8 @@ void cir_calc_dbg(cir_calc_t const *calc, int indent, FILE *to) {
 
 void cir_addrof_dbg(cir_addrof_t const *addrof, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "addrof @ %s:%d:%d\n",
-        addrof->common.pos.srcfile->name,
-        addrof->common.pos.line + 1,
-        addrof->common.pos.col + 1
-    );
+    fputs("addrof", to);
+    cir_pos_dbg(&addrof->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1382,13 +1345,8 @@ void cir_addrof_dbg(cir_addrof_t const *addrof, int indent, FILE *to) {
 
 void cir_deref_dbg(cir_deref_t const *deref, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "deref @ %s:%d:%d\n",
-        deref->common.pos.srcfile->name,
-        deref->common.pos.line + 1,
-        deref->common.pos.col + 1
-    );
+    fputs("deref", to);
+    cir_pos_dbg(&deref->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1406,14 +1364,8 @@ void cir_deref_dbg(cir_deref_t const *deref, int indent, FILE *to) {
 
 void cir_tmpval_dbg(cir_tmpval_t const *tmpval, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "tmpval %p @ %s:%d:%d\n",
-        tmpval,
-        tmpval->common.pos.srcfile->name,
-        tmpval->common.pos.line + 1,
-        tmpval->common.pos.col + 1
-    );
+    fprintf(to, "tmpval %p", tmpval);
+    cir_pos_dbg(&tmpval->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1431,13 +1383,8 @@ void cir_tmpval_dbg(cir_tmpval_t const *tmpval, int indent, FILE *to) {
 
 void cir_exprs_dbg(cir_exprs_t const *exprs, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "exprs @ %s:%d:%d\n",
-        exprs->common.pos.srcfile->name,
-        exprs->common.pos.line + 1,
-        exprs->common.pos.col + 1
-    );
+    fputs("exprs", to);
+    cir_pos_dbg(&exprs->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1463,13 +1410,8 @@ void cir_exprs_dbg(cir_exprs_t const *exprs, int indent, FILE *to) {
 
 void cir_assign_dbg(cir_assign_t const *assign, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "assign @ %s:%d:%d\n",
-        assign->common.pos.srcfile->name,
-        assign->common.pos.line + 1,
-        assign->common.pos.col + 1
-    );
+    fputs("assign", to);
+    cir_pos_dbg(&assign->common.pos, to);
 
     pindent(indent, to);
     fputs("type: ", to);
@@ -1508,7 +1450,8 @@ void cir_expr_dbg(cir_expr_t const *expr, int indent, FILE *to) {
 
 void cir_stmts_dbg(cir_stmts_t const *stmts, int indent, FILE *to) {
     indent++;
-    fprintf(to, "stmts @ %s:%d:%d\n", stmts->pos.srcfile->name, stmts->pos.line + 1, stmts->pos.col + 1);
+    fputs("stmts", to);
+    cir_pos_dbg(&stmts->pos, to);
 
     pindent(indent, to);
     fputs("scope: ", to);
@@ -1523,7 +1466,8 @@ void cir_stmts_dbg(cir_stmts_t const *stmts, int indent, FILE *to) {
 
 void cir_for_dbg(cir_for_t const *cir_for, int indent, FILE *to) {
     indent++;
-    fprintf(to, "for @ %s:%d:%d\n", cir_for->pos.srcfile->name, cir_for->pos.line + 1, cir_for->pos.col + 1);
+    fputs("for", to);
+    cir_pos_dbg(&cir_for->pos, to);
 
     pindent(indent, to);
     fputs("scope: ", to);
@@ -1554,7 +1498,8 @@ void cir_for_dbg(cir_for_t const *cir_for, int indent, FILE *to) {
 
 void cir_while_dbg(cir_while_t const *cir_while, int indent, FILE *to) {
     indent++;
-    fprintf(to, "while @ %s:%d:%d\n", cir_while->pos.srcfile->name, cir_while->pos.line + 1, cir_while->pos.col + 1);
+    fputs("while", to);
+    cir_pos_dbg(&cir_while->pos, to);
 
     pindent(indent, to);
     fputs("scope: ", to);
@@ -1571,13 +1516,8 @@ void cir_while_dbg(cir_while_t const *cir_while, int indent, FILE *to) {
 
 void cir_switch_dbg(cir_switch_t const *cir_switch, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "switch @ %s:%d:%d\n",
-        cir_switch->pos.srcfile->name,
-        cir_switch->pos.line + 1,
-        cir_switch->pos.col + 1
-    );
+    fputs("switch", to);
+    cir_pos_dbg(&cir_switch->pos, to);
 
     pindent(indent, to);
     fputs("scope: ", to);
@@ -1594,7 +1534,8 @@ void cir_switch_dbg(cir_switch_t const *cir_switch, int indent, FILE *to) {
 
 void cir_case_dbg(cir_case_t const *cir_case, int indent, FILE *to) {
     indent++;
-    fprintf(to, "case @ %s:%d:%d\n", cir_case->pos.srcfile->name, cir_case->pos.line + 1, cir_case->pos.col + 1);
+    fputs("case", to);
+    cir_pos_dbg(&cir_case->pos, to);
 
     if (cir_case->lo) {
         pindent(indent, to);
@@ -1618,7 +1559,8 @@ void cir_case_dbg(cir_case_t const *cir_case, int indent, FILE *to) {
 
 void cir_if_dbg(cir_if_t const *cir_if, int indent, FILE *to) {
     indent++;
-    fprintf(to, "if @ %s:%d:%d\n", cir_if->pos.srcfile->name, cir_if->pos.line + 1, cir_if->pos.col + 1);
+    fputs("if", to);
+    cir_pos_dbg(&cir_if->pos, to);
 
     pindent(indent, to);
     fputs("cond: ", to);
@@ -1637,7 +1579,8 @@ void cir_if_dbg(cir_if_t const *cir_if, int indent, FILE *to) {
 
 void cir_label_dbg(cir_label_t const *label, int indent, FILE *to) {
     indent++;
-    fprintf(to, "label @ %s:%d:%d\n", label->pos.srcfile->name, label->pos.line + 1, label->pos.col + 1);
+    fputs("label", to);
+    cir_pos_dbg(&label->pos, to);
 
     pindent(indent, to);
     fprintf(to, "name: \"%s\"\n", label->name);
@@ -1649,7 +1592,8 @@ void cir_label_dbg(cir_label_t const *label, int indent, FILE *to) {
 
 void cir_goto_dbg(cir_goto_t const *goto_stmt, int indent, FILE *to) {
     indent++;
-    fprintf(to, "goto @ %s:%d:%d\n", goto_stmt->pos.srcfile->name, goto_stmt->pos.line + 1, goto_stmt->pos.col + 1);
+    fputs("goto", to);
+    cir_pos_dbg(&goto_stmt->pos, to);
 
     pindent(indent, to);
     fprintf(to, "label: \"%s\"\n", goto_stmt->label);
@@ -1657,25 +1601,14 @@ void cir_goto_dbg(cir_goto_t const *goto_stmt, int indent, FILE *to) {
 
 void cir_break_dbg(cir_break_t const *break_stmt, int indent, FILE *to) {
     (void)indent;
-    fprintf(
-        to,
-        "%s @ %s:%d:%d\n",
-        break_stmt->is_continue ? "continue" : "break",
-        break_stmt->pos.srcfile->name,
-        break_stmt->pos.line + 1,
-        break_stmt->pos.col + 1
-    );
+    fprintf(to, "%s", break_stmt->is_continue ? "continue" : "break");
+    cir_pos_dbg(&break_stmt->pos, to);
 }
 
 void cir_return_dbg(cir_return_t const *cir_return, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "return @ %s:%d:%d\n",
-        cir_return->pos.srcfile->name,
-        cir_return->pos.line + 1,
-        cir_return->pos.col + 1
-    );
+    fputs("return", to);
+    cir_pos_dbg(&cir_return->pos, to);
 
     if (cir_return->value) {
         pindent(indent, to);
@@ -1700,7 +1633,8 @@ void cir_stmt_dbg(cir_stmt_t const *stmt, int indent, FILE *to) {
         case CIR_STMT_EXPR: cir_expr_dbg(stmt->expr, indent, to); break;
         case CIR_STMT_UNITS: cir_unit_list_dbg(stmt->units, indent, to); break;
         case CIR_STMT_NOP:
-            fprintf(to, "nop @ %s:%d:%d\n", stmt->pos.srcfile->name, stmt->pos.line + 1, stmt->pos.col + 1);
+            fputs("nop", to);
+            cir_pos_dbg(&stmt->pos, to);
             break;
     }
 }
@@ -1708,7 +1642,8 @@ void cir_stmt_dbg(cir_stmt_t const *stmt, int indent, FILE *to) {
 
 void cir_decl_dbg(cir_decl_t const *decl, int indent, FILE *to) {
     indent++;
-    fprintf(to, "decl %p @ %s:%d:%d\n", decl, decl->pos.srcfile->name, decl->pos.line + 1, decl->pos.col + 1);
+    fprintf(to, "decl %p", decl);
+    cir_pos_dbg(&decl->pos, to);
 
     pindent(indent, to);
     fprintf(to, "name: \"%s\"\n", decl->name);
@@ -1727,7 +1662,8 @@ void cir_decl_dbg(cir_decl_t const *decl, int indent, FILE *to) {
 
 void cir_func_dbg(cir_func_t const *func, int indent, FILE *to) {
     indent++;
-    fprintf(to, "func %p @ %s:%d:%d\n", func, func->pos.srcfile->name, func->pos.line + 1, func->pos.col + 1);
+    fprintf(to, "func %p", func);
+    cir_pos_dbg(&func->pos, to);
 
     pindent(indent, to);
     fprintf(to, "name: \"%s\"\n", func->name);
@@ -1758,13 +1694,8 @@ void cir_unit_dbg(cir_unit_t const *unit, int indent, FILE *to) {
 
 void cir_unit_list_dbg(cir_unit_list_t const *unit_list, int indent, FILE *to) {
     indent++;
-    fprintf(
-        to,
-        "unit_list @ %s:%d:%d\n",
-        unit_list->pos.srcfile->name,
-        unit_list->pos.line + 1,
-        unit_list->pos.col + 1
-    );
+    fputs("unit_list", to);
+    cir_pos_dbg(&unit_list->pos, to);
 
     for (size_t i = 0; i < unit_list->units.len; i++) {
         pindent(indent, to);

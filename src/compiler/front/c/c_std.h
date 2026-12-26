@@ -13,4 +13,4 @@
 #define C_STD_min C_STD_C95
 #define C_STD_max C_STD_C23
 #define C_STD_inf 999999L
-#define C_STD_def C_STD_C23
+#define C_STD_def C_STD_C11

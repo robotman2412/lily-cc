@@ -74,6 +74,13 @@ static ir_insn_t *rv_emit_rr_zeroext(
         ir_insn_t *node  = rv_add_mv(loc, dest, src);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         return node;
+    } else if (dest_bit == 32 && profile->ext_enabled[RV_64]) {
+        // addiw dest, src, 0
+        // This is actually a sign-extension; that is intentional.
+        // RISC-V sign-extends 32-bit values to XLEN, even unsigned ones.
+        ir_insn_t *node  = rv_add_addiw(loc, dest, src, 0);
+        node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
+        return node;
     } else if (dest_bit < 12) {
         // andi dest, src, (1 << dest_bit) - 1
         ir_insn_t *node  = rv_add_andi(loc, dest, src, (1 << dest_bit) - 1);

@@ -1423,7 +1423,8 @@ ir_insn_t *ir_gen_memset(
     if (len > UINT32_MAX / 4 && !allow_implicit_call) {
         fprintf(
             stderr,
-            "BUG: ir_gen_memset size is exceedingly large (%" PRIu64 " bytes); allowing implicit call\n",
+            "BUG: ir_gen_memset size is exceedingly large (%" PRIu64 " bytes); "
+            "allowing implicit call to memcpy despite frontend request not to\n",
             len
         );
         allow_implicit_call = true;
@@ -1497,7 +1498,7 @@ static ir_insn_t *ir_gen_memcpy_impl(
         fprintf(
             stderr,
             "BUG: ir_gen_memcpy size is exceedingly large (%" PRIu64 " bytes); "
-            "allowing implicit call to memcpy despite frontend request not to",
+            "allowing implicit call to memcpy despite frontend request not to\n",
             len
         );
         allow_implicit_call = true;
@@ -1513,7 +1514,7 @@ static ir_insn_t *ir_gen_memcpy_impl(
         if (is_const) {
             // Implicit memcpy for constant data.
             // This would require emitting a blob into the rodata section, which isn't supported yet.
-            fprintf(stderr, "TODO: ir_add_memcpy_const implicit call instruction to memcpy");
+            fprintf(stderr, "TODO: ir_add_memcpy_const implicit generation of rodata blob\n");
 
         } else {
             // Implicit memcpy for non-constant data.

@@ -23,9 +23,24 @@ static bool c_compiler_test_diagnostics(cctx_t *cctx) {
     if (!cctx->diagnostics.len) {
         return false;
     }
+    bool warnings = false;
     fprintf(stdout, "\n");
     dlist_foreach_node(diagnostic_t, diag, &cctx->diagnostics) {
         print_diagnostic(diag, stdout);
+        warnings |= diag->lvl >= DIAG_WARN;
     }
-    return true;
+    return warnings;
+}
+
+static bool c_compiler_test_diagnostics_errors(cctx_t *cctx) {
+    if (!cctx->diagnostics.len) {
+        return false;
+    }
+    bool errors = false;
+    fprintf(stdout, "\n");
+    dlist_foreach_node(diagnostic_t, diag, &cctx->diagnostics) {
+        print_diagnostic(diag, stdout);
+        errors |= diag->lvl >= DIAG_ERR;
+    }
+    return errors;
 }

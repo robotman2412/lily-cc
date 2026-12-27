@@ -77,6 +77,7 @@ test_components = {
             'tokenizer/basic',
             'tokenizer/literals',
             'tokenizer/errors',
+            'compiler/aggregates',
             'compiler/exprs',
             'compiler/types',
             'compiler/function_types',

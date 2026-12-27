@@ -1242,7 +1242,7 @@ static bool c_init_cursor_step_in(c_init_cursor_t *cursor) {
             cur = comp->fields.arr[field].type;
 
         } else if (cur.prim == C_COMP_ARRAY) {
-            if (cur.extra->length <= 0) {
+            if (cur.extra->length == 0) {
                 return false;
             }
             cur = cur.extra->inner;
@@ -1257,6 +1257,7 @@ static bool c_init_cursor_step_in(c_init_cursor_t *cursor) {
         }
     }
 
+    c_type_delete(cursor->field_type);
     cursor->field_type = c_type_clone(cur);
     return true;
 }
@@ -1341,7 +1342,13 @@ static inline bool
         }
     }
     i128_t u_index = ir_cast(IR_PRIM_i128, ir_index, false).const128;
-    if (cmp128u(u_index, ui128(field_type.extra->length)) > 0) {
+    if (field_type.extra->length == -1 && !cursor->stack.len) {
+        if (cmp128u(u_index, ui128(INT32_MAX)) >= 0) {
+            cctx_diagnostic(cc->cctx, index_pos, DIAG_ERR, "Inferred array length exceeds implementation limits");
+            cir_expr_delete(index);
+            return false;
+        }
+    } else if (cmp128u(u_index, ui128(field_type.extra->length)) >= 0) {
         char buf[40];
         itoa128(u_index, 0, buf);
         cctx_diagnostic(
@@ -1371,60 +1378,49 @@ static inline bool
     return true;
 }
 
-// Helper for `c_init_field` that moves the cursor to the next field.
-static void c_init_cursor_next(c_compiler_t *cc, c_init_cursor_t *cursor) {
-    while (cursor->stack.len) {
-        bool     has_next = false;
-        // Non-owning.
-        c_type_t cur      = cursor->type;
-        for (size_t depth = 0; depth < cursor->stack.len; depth++) {
-            size_t index = cursor->stack.arr[depth];
-            if (cur.prim == C_COMP_STRUCT) {
-                c_struct_type_t const  *comp  = cur.extra->struct_type;
-                c_struct_field_t const *field = &comp->fields.arr[index];
-                cur                           = field->type;
-                cursor->field_offset          = field->offset;
-                has_next                      = index + 1 < comp->fields.len;
-                c_type_delete(cursor->field_type);
-                cursor->field_type = c_type_clone(field->type);
-
-            } else if (cur.prim == C_COMP_UNION) {
-                c_struct_type_t const  *comp  = cur.extra->struct_type;
-                c_struct_field_t const *field = &comp->fields.arr[index];
-                cur                           = field->type;
-                cursor->field_offset          = field->offset;
-                has_next                      = false;
-                c_type_delete(cursor->field_type);
-                cursor->field_type = c_type_clone(field->type);
-
-            } else if (cur.prim == C_COMP_ARRAY) {
-                uint64_t size, align;
-                if (!c_type_get_size(cc, cur.extra->inner, &size, &align)) {
-                    UNREACHABLE();
-                }
-                cursor->field_offset += size;
-                has_next              = index < (uint32_t)cur.extra->length;
-                cur                   = cur.extra->inner;
-                c_type_delete(cursor->field_type);
-                cursor->field_type = c_type_clone(cur);
-
-            } else {
-                // Pointers, enums and primitive types.
-                has_next = false;
-            }
-            if (!has_next) {
-                break;
-            }
-        }
-        if (has_next) {
-            break;
-        }
-
+// On exhaustion, leave the offset at the start of this aggregate so its parent can advance.
+static bool c_init_cursor_advance(c_compiler_t *cc, c_init_cursor_t *cursor, c_type_t type, size_t depth) {
+    size_t                 index = cursor->stack.arr[depth];
+    bool                   array = type.prim == C_COMP_ARRAY;
+    c_struct_type_t const *comp  = array ? NULL : type.extra->struct_type;
+    if (!array && !comp->fields.len) {
         vec_pop(&cursor->stack);
+        return false;
+    }
+    c_type_t child = array ? type.extra->inner : comp->fields.arr[index].type;
+    if (depth + 1 < cursor->stack.len && c_init_cursor_advance(cc, cursor, child, depth + 1)) {
+        return true;
     }
 
+    if (array) {
+        uint64_t size, align;
+        if (!c_type_get_size(cc, child, &size, &align)) {
+            UNREACHABLE();
+        }
+        if (type.extra->length != -1 && index + 1 >= (uint64_t)type.extra->length) {
+            cursor->field_offset -= index * size;
+            vec_pop(&cursor->stack);
+            return false;
+        }
+        cursor->field_offset += size;
+    } else {
+        cursor->field_offset -= comp->fields.arr[index].offset;
+        if (type.prim == C_COMP_UNION || index + 1 >= comp->fields.len) {
+            vec_pop(&cursor->stack);
+            return false;
+        }
+        cursor->field_offset += comp->fields.arr[index + 1].offset;
+        child                 = comp->fields.arr[index + 1].type;
+    }
+    cursor->stack.arr[depth]++;
+    c_type_delete(cursor->field_type);
+    cursor->field_type = c_type_clone(child);
+    return true;
+}
+
+static void c_init_cursor_next(c_compiler_t *cc, c_init_cursor_t *cursor) {
     if (cursor->stack.len) {
-        cursor->stack.arr[cursor->stack.len - 1]++;
+        c_init_cursor_advance(cc, cursor, cursor->type, 0);
     }
 }
 
@@ -1536,17 +1532,18 @@ static bool c_compile_excess_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_in
 cir_expr_t *c_compile_compinit(
     c_compiler_t *cc, cir_scope_t *scope, c_type_t type, pos_t type_pos, c_ast_init_list_t const *init
 ) {
-    // Check type completeness.
+    // An unsized outer array needs a complete element type.
+    bool     infer_length = type.prim == C_COMP_ARRAY && type.extra->length == -1;
     uint64_t size, align;
-    if (!c_type_get_size(cc, type, &size, &align)) {
+    if (!c_type_get_size(cc, infer_length ? type.extra->inner : type, &size, &align)) {
         c_type_delete(type);
         cctx_diagnostic(cc->cctx, type_pos, DIAG_ERR, "Usage of incomplete type");
         return NULL;
     }
 
-    // Compile-time optimization for zero-initializations.
+    // Unsized arrays still need length inference, even for an empty list.
     ir_prim_t prim = c_type_to_ir_type(cc, type);
-    if (init->items.len == 0) {
+    if (!infer_length && init->items.len == 0) {
         if (prim < IR_N_PRIM) {
             ir_const_t zero = {
                 .prim_type = prim,
@@ -1584,17 +1581,22 @@ cir_expr_t *c_compile_compinit(
     };
     if (type.prim == C_COMP_ARRAY) {
         cursor.field_type = c_type_clone(type.extra->inner);
+        if (type.extra->length != 0) {
+            vec_push(&cursor.stack, 0);
+        }
     } else {
         assert(type.prim == C_COMP_STRUCT || type.prim == C_COMP_UNION);
         c_struct_type_t const *comp = type.extra->struct_type;
         if (comp->fields.len > 0) {
             cursor.field_type = c_type_clone(comp->fields.arr[0].type);
+            vec_push(&cursor.stack, 0);
         }
     }
 
     // Collect unoptimized stores from the initializer.
-    bool error    = false;
-    bool is_const = true;
+    uint64_t inferred_length = 0;
+    bool     error           = false;
+    bool     is_const        = true;
     for (size_t i = 0; i < init->items.len; i++) {
         bool                field_error = false;
         bool                can_step_in = true;
@@ -1634,8 +1636,19 @@ cir_expr_t *c_compile_compinit(
         if (field_error) {
             error = true;
             break;
+        }
 
-        } else if (cursor.stack.len == 0) {
+        // Count the highest outer index actually initialized, before advancing the cursor.
+        if (infer_length && cursor.stack.len && cursor.stack.arr[0] >= inferred_length) {
+            inferred_length = cursor.stack.arr[0] + 1;
+            if (inferred_length > INT32_MAX || size > c_target_size_max_64(cc) / inferred_length) {
+                cctx_diagnostic(cc->cctx, field->pos, DIAG_ERR, "Inferred array size exceeds implementation limits");
+                error = true;
+                break;
+            }
+        }
+
+        if (cursor.stack.len == 0) {
             // An excess initializer; the expressions are compiled but will not run.
             error |= c_compile_excess_init(cc, scope, val);
 
@@ -1699,6 +1712,17 @@ cir_expr_t *c_compile_compinit(
 
     if (error) {
         goto out_del_stores;
+    }
+
+    if (infer_length) {
+        // The original array type may be shared; construct a new one.
+        c_type_t completed      = c_type_clone_pointer(type.extra->inner);
+        completed.prim          = C_COMP_ARRAY;
+        completed.qual          = type.qual;
+        completed.extra->length = (int32_t)inferred_length;
+        c_type_delete(type);
+        type  = completed;
+        size *= inferred_length;
     }
 
     // Emit warnings about reinitializations of fields.

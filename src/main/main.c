@@ -177,7 +177,7 @@ static void compile_c(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) 
     }
     cir_trans_unit_t *tu = c_compile(cc, ast);
     if (dump_cir) {
-        cir_trans_unit_dbg(tu, 0, stdout);
+        cir_trans_unit_dbg(cc, tu, 0, stdout);
     }
 
     if (cctx->n_err == 0 && !dump_ast && !dump_cir) {

@@ -24,7 +24,8 @@ static int check_initializer(int length) {
     type.extra->length       = length;
     c_ast_init_list_t init   = {0};
     cir_expr_t       *expr   = c_compile_compinit(cc, scope, c_type_clone(type), (pos_t){0}, &init);
-    int               failed = length < 0 ? expr != NULL || !ctx->diagnostics.len : !expr || ctx->diagnostics.len;
+    int               failed = !expr || ctx->diagnostics.len || expr->common.type.prim != C_COMP_ARRAY
+        || expr->common.type.extra->length != (length == -1 ? 0 : length) || type.extra->length != length;
     if (expr)
         cir_expr_delete(expr);
     cir_scope_delete(scope);

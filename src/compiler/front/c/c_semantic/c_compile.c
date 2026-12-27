@@ -353,8 +353,8 @@ static bool c_compile_struct_field(
             comp->align = align;
         }
     } else {
-        if (comp->size % comp->align) {
-            comp->size += comp->align - comp->size % comp->align;
+        if (comp->size % align) {
+            comp->size += align - comp->size % align;
         }
         field.offset = comp->size;
         if (comp->align < align) {

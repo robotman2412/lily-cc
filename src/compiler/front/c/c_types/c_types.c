@@ -222,7 +222,7 @@ again:
             if (type_ref.extra->length < 0) {
                 return false;
             }
-            assert((uint64_t)type_ref.extra->length <= INT64_MAX / size_mul);
+            assert(!size_mul || (uint64_t)type_ref.extra->length <= INT64_MAX / size_mul);
             size_mul *= (uint64_t)type_ref.extra->length;
             type_ref  = type_ref.extra->inner;
             goto again;

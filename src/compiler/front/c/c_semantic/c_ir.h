@@ -898,74 +898,74 @@ cir_label_t         *cir_scope_lookup_label(cir_scope_t const *scope, char const
 
 
 // Debug-print a `cir_scope_t` C IR node.
-void cir_scope_dbg(cir_scope_t const *scope, int indent, FILE *to);
+void cir_scope_dbg(c_compiler_t *cc, cir_scope_t const *scope, int indent, FILE *to);
 // Debug-print a `cir_scope_val_t` C IR node.
-void cir_scope_val_dbg(cir_scope_val_t const *scope_val, int indent, FILE *to);
+void cir_scope_val_dbg(c_compiler_t *cc, cir_scope_val_t const *scope_val, int indent, FILE *to);
 // Debug-print a `cir_typedef_t` C IR node.
-void cir_typedef_dbg(cir_typedef_t const *cir_typedef, int indent, FILE *to);
+void cir_typedef_dbg(c_compiler_t *cc, cir_typedef_t const *cir_typedef, int indent, FILE *to);
 
 // Debug-print a `cir_const_t` C IR node.
-void cir_const_dbg(cir_const_t const *iconst, int indent, FILE *to);
+void cir_const_dbg(c_compiler_t *cc, cir_const_t const *iconst, int indent, FILE *to);
 // Debug-print a `cir_comp_const_t` C IR node.
-void cir_comp_const_dbg(cir_comp_const_t const *comp_const, int indent, FILE *to);
+void cir_comp_const_dbg(c_compiler_t *cc, cir_comp_const_t const *comp_const, int indent, FILE *to);
 // Debug-print a `cir_comp_store_t` C IR node.
-void cir_comp_store_dbg(cir_comp_store_t const *comp_store, int indent, FILE *to);
+void cir_comp_store_dbg(c_compiler_t *cc, cir_comp_store_t const *comp_store, int indent, FILE *to);
 // Debug-print a `cir_comp_value_t` C IR node.
-void cir_comp_value_dbg(cir_comp_value_t const *comp_value, int indent, FILE *to);
+void cir_comp_value_dbg(c_compiler_t *cc, cir_comp_value_t const *comp_value, int indent, FILE *to);
 // Debug-print a `cir_value_t` C IR node.
-void cir_value_dbg(cir_value_t const *value, int indent, FILE *to);
+void cir_value_dbg(c_compiler_t *cc, cir_value_t const *value, int indent, FILE *to);
 
 // Debug-print a `cir_call_t` C IR node.
-void cir_call_dbg(cir_call_t const *call, int indent, FILE *to);
+void cir_call_dbg(c_compiler_t *cc, cir_call_t const *call, int indent, FILE *to);
 // Debug-print a `cir_cast_t` C IR node.
-void cir_cast_dbg(cir_cast_t const *cast, int indent, FILE *to);
+void cir_cast_dbg(c_compiler_t *cc, cir_cast_t const *cast, int indent, FILE *to);
 // Debug-print a `cir_ternary_t` C IR node.
-void cir_ternary_dbg(cir_ternary_t const *ternary, int indent, FILE *to);
+void cir_ternary_dbg(c_compiler_t *cc, cir_ternary_t const *ternary, int indent, FILE *to);
 // Debug-print a `cir_calc_t` C IR node.
-void cir_calc_dbg(cir_calc_t const *calc, int indent, FILE *to);
+void cir_calc_dbg(c_compiler_t *cc, cir_calc_t const *calc, int indent, FILE *to);
 // Debug-print a `cir_addrof_t` C IR node.
-void cir_addrof_dbg(cir_addrof_t const *addrof, int indent, FILE *to);
+void cir_addrof_dbg(c_compiler_t *cc, cir_addrof_t const *addrof, int indent, FILE *to);
 // Debug-print a `cir_deref_t` C IR node.
-void cir_deref_dbg(cir_deref_t const *deref, int indent, FILE *to);
+void cir_deref_dbg(c_compiler_t *cc, cir_deref_t const *deref, int indent, FILE *to);
 // Debug-print a `cir_tmpval_t` C IR node.
-void cir_tmpval_dbg(cir_tmpval_t const *tmpval, int indent, FILE *to);
+void cir_tmpval_dbg(c_compiler_t *cc, cir_tmpval_t const *tmpval, int indent, FILE *to);
 // Debug-print a `cir_exprs_t` C IR node.
-void cir_exprs_dbg(cir_exprs_t const *exprs, int indent, FILE *to);
+void cir_exprs_dbg(c_compiler_t *cc, cir_exprs_t const *exprs, int indent, FILE *to);
 // Debug-print a `cir_assign_t` C IR node.
-void cir_assign_dbg(cir_assign_t const *assign, int indent, FILE *to);
+void cir_assign_dbg(c_compiler_t *cc, cir_assign_t const *assign, int indent, FILE *to);
 // Debug-print a `cir_expr_t` C IR node.
-void cir_expr_dbg(cir_expr_t const *expr, int indent, FILE *to);
+void cir_expr_dbg(c_compiler_t *cc, cir_expr_t const *expr, int indent, FILE *to);
 
 // Debug-print a `cir_stmts_t` C IR node.
-void cir_stmts_dbg(cir_stmts_t const *stmts, int indent, FILE *to);
+void cir_stmts_dbg(c_compiler_t *cc, cir_stmts_t const *stmts, int indent, FILE *to);
 // Debug-print a `(cir_f_t` C IR node.
-void cir_for_dbg(cir_for_t const *cir_for, int indent, FILE *to);
+void cir_for_dbg(c_compiler_t *cc, cir_for_t const *cir_for, int indent, FILE *to);
 // Debug-print a `cir_while_t` C IR node.
-void cir_while_dbg(cir_while_t const *cir_while, int indent, FILE *to);
+void cir_while_dbg(c_compiler_t *cc, cir_while_t const *cir_while, int indent, FILE *to);
 // Debug-print a `cir_switch_t` C IR node.
-void cir_switch_dbg(cir_switch_t const *cir_switch, int indent, FILE *to);
+void cir_switch_dbg(c_compiler_t *cc, cir_switch_t const *cir_switch, int indent, FILE *to);
 // Debug-print a `cir_case_t` C IR node.
-void cir_case_dbg(cir_case_t const *cir_case, int indent, FILE *to);
+void cir_case_dbg(c_compiler_t *cc, cir_case_t const *cir_case, int indent, FILE *to);
 // Debug-print a `cir__t` C IR node.
-void cir_if_dbg(cir_if_t const *cir_if, int indent, FILE *to);
+void cir_if_dbg(c_compiler_t *cc, cir_if_t const *cir_if, int indent, FILE *to);
 // Debug-print a `cir_label_t` C IR node.
-void cir_label_dbg(cir_label_t const *label, int indent, FILE *to);
+void cir_label_dbg(c_compiler_t *cc, cir_label_t const *label, int indent, FILE *to);
 // Debug-print a `cir_goto_t` C IR node.
-void cir_goto_dbg(cir_goto_t const *goto_stmt, int indent, FILE *to);
+void cir_goto_dbg(c_compiler_t *cc, cir_goto_t const *goto_stmt, int indent, FILE *to);
 // Debug-print a `cir_break_t` C IR node.
-void cir_break_dbg(cir_break_t const *break_stmt, int indent, FILE *to);
+void cir_break_dbg(c_compiler_t *cc, cir_break_t const *break_stmt, int indent, FILE *to);
 // Debug-print a `cir_return_t` C IR node.
-void cir_return_dbg(cir_return_t const *cir_return, int indent, FILE *to);
+void cir_return_dbg(c_compiler_t *cc, cir_return_t const *cir_return, int indent, FILE *to);
 // Debug-print a `cir_stmt_t` C IR node.
-void cir_stmt_dbg(cir_stmt_t const *stmt, int indent, FILE *to);
+void cir_stmt_dbg(c_compiler_t *cc, cir_stmt_t const *stmt, int indent, FILE *to);
 
 // Debug-print a `cir_decl_t` C IR node.
-void cir_decl_dbg(cir_decl_t const *decl, int indent, FILE *to);
+void cir_decl_dbg(c_compiler_t *cc, cir_decl_t const *decl, int indent, FILE *to);
 // Debug-print a `cir_func_t` C IR node.
-void cir_func_dbg(cir_func_t const *func, int indent, FILE *to);
+void cir_func_dbg(c_compiler_t *cc, cir_func_t const *func, int indent, FILE *to);
 // Debug-print a `cir_unit_t` C IR node.
-void cir_unit_dbg(cir_unit_t const *unit, int indent, FILE *to);
+void cir_unit_dbg(c_compiler_t *cc, cir_unit_t const *unit, int indent, FILE *to);
 // Debug-print a `cir_unit_list_t` C IR node.
-void cir_unit_list_dbg(cir_unit_list_t const *unit_list, int indent, FILE *to);
+void cir_unit_list_dbg(c_compiler_t *cc, cir_unit_list_t const *unit_list, int indent, FILE *to);
 // Debug-print a `cir_trans_unit_t` C IR node.
-void cir_trans_unit_dbg(cir_trans_unit_t const *trans_unit, int indent, FILE *to);
+void cir_trans_unit_dbg(c_compiler_t *cc, cir_trans_unit_t const *trans_unit, int indent, FILE *to);

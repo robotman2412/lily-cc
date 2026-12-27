@@ -7,7 +7,7 @@ test_cases = [
     'doubly-linked-list',
     'int-unary',
     'int-arithmetic',
-    # 'large-aggregate',
+    'large-aggregate',
     'printing',
     'sort',
     'string-builder',

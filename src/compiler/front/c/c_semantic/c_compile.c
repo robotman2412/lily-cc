@@ -216,6 +216,7 @@ cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_
 
     // Parameter decls are prepended to the function body to bring them in scope.
     if (c_type_is_valid(type)) {
+        func_scope->nearest_return_type   = &type.extra->func_type->returns;
         vec_cir_unit_t          units     = {0};
         vec_c_func_arg_t const *type_args = &type.extra->func_type->args;
         for (size_t i = 0; i < type_args->len; i++) {

@@ -20,6 +20,18 @@
 
 
 
+// ABI expansion happens after leaf detection and may already have populated argument registers.
+// Keep these copies inline so they cannot clobber the registers with a nested call.
+static ir_insn_t *
+    rv_abi_copy(backend_profile_t *profile, ir_insnloc_t loc, ir_memref_t dest, ir_memref_t src, ir_frame_t *frame) {
+    ir_prim_t ptr_prim = IR_PRIM_i8 + (profile->ptr_bits - LILY_8_BITS);
+    ir_prim_t width    = IR_PRIM_i8 + lilycc_ctz64(frame->align);
+    if (width > ptr_prim) {
+        width = ptr_prim;
+    }
+    return ir_gen_memcpy(loc, dest, src, frame->size, width, ptr_prim, false, profile->is_big_endian);
+}
+
 // Helper function the stores a struct from registers.
 static ir_insn_t *rv_reg_to_struct(
     ir_insnloc_t loc, backend_profile_t *profile, ir_operand_t value, ir_frame_t *frame, int64_t offset, int64_t size
@@ -85,7 +97,7 @@ typedef struct {
     // Call frame, if needed.
     ir_frame_t    *call_frame;
     // Amount of bytes so far used on stack parameters.
-    uint64_t       call_frame_offset;
+    uint64_t       link_frame_offset;
     // Amount of integer registers used.
     unsigned       gpr_args;
     // Amount of float registers used.
@@ -133,11 +145,12 @@ ir_insn_t *rv_xabi_return(backend_profile_t *profile, ir_insn_t *ret_insn) {
     bool is_int_ret   = ret_size && ret_size <= 2 * ptr_size;
 
     if (retval_outparam) {
-        ir_add_memcpy(
+        rv_abi_copy(
+            profile,
             IR_BEFORE_INSN(ret_insn),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_VAR(ret_insn->code->func->retval_ptr)),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(ret_insn->operands[0].struct_frame)),
-            IR_OPERAND_CONST(rv64 ? IR_CONST_U64(ret_size) : IR_CONST_U32(ret_size))
+            ret_insn->operands[0].struct_frame
         );
     } else if (is_float_ret) {
         ir_add_expr1(IR_BEFORE_INSN(ret_insn), IR_RETVAL_REG(RV_REG_FA(0)), IR_OP1_mov, ret_insn->operands[0]);
@@ -209,7 +222,7 @@ static void
     if (cc->call_frame->size & (align - 1)) {
         cc->call_frame->size = (cc->call_frame->size & ~(align - 1)) + align;
     }
-    cc->call_frame_offset  = cc->call_frame->size;
+    cc->link_frame_offset  = cc->call_frame->size;
     cc->call_frame->size  += size;
 }
 
@@ -224,7 +237,7 @@ static void rv_xabi_call_int(
         cc->loc = IR_AFTER_INSN(ir_add_store(
             cc->loc,
             value,
-            IR_MEMREF(ir_operand_prim(value), IR_BADDR_FRAME(cc->call_frame), .offset = cc->call_frame_offset)
+            IR_MEMREF(ir_operand_prim(value), IR_BADDR_FRAME(cc->call_frame), .offset = cc->link_frame_offset)
         ));
 
     } else {
@@ -236,9 +249,7 @@ static void rv_xabi_call_int(
 }
 
 // Function call ABI: Struct parameters.
-static void rv_xabi_call_struct(
-    backend_profile_t *profile, ir_func_t *func, rv_ccstate_t *cc, uint64_t size, ir_frame_t *src_frame
-) {
+static void rv_xabi_call_struct(backend_profile_t *profile, ir_func_t *func, rv_ccstate_t *cc, ir_frame_t *src_frame) {
     rv_profile_t   *rv_profile = (void *)profile;
     // clang-format off
     bool rv64;
@@ -290,14 +301,12 @@ static void rv_xabi_call_struct(
 
     } else {
         // Struct passed by reference.
-        ir_var_t *ptr = ir_var_create(func, ptr_prim, NULL);
-        cc->loc       = IR_AFTER_INSN(ir_add_memcpy(
-            cc->loc,
-            IR_MEMREF(IR_N_PRIM, IR_BADDR_VAR(ptr)),
-            IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(src_frame)),
-            IR_OPERAND_CONST(IR_CONST_U64(size))
-        ));
-        rv_xabi_call_int(profile, func, cc, ptr_prim, IR_OPERAND_VAR(ptr));
+        ir_frame_t *copy = ir_frame_create(func, src_frame->size, src_frame->align, NULL);
+        ir_memref_t dest = IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(copy));
+        ir_memref_t src  = IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(src_frame));
+        cc->loc          = IR_AFTER_INSN(rv_abi_copy(profile, cc->loc, dest, src, src_frame));
+        ir_operand_t ptr = ir_gen_address(&cc->loc, dest, ptr_prim);
+        rv_xabi_call_int(profile, func, cc, ptr_prim, ptr);
     }
 }
 
@@ -343,7 +352,7 @@ ir_insn_t *rv_xabi_call(backend_profile_t *profile, ir_insn_t *call_insn) {
         .gpr_args          = 0,
         .fpr_args          = 0,
         .call_frame        = NULL,
-        .call_frame_offset = 0,
+        .link_frame_offset = 0,
     };
 
     bool      retval_outparam = call_insn->returns_len && call_insn->returns[0].type == IR_RETVAL_TYPE_STRUCT
@@ -371,7 +380,7 @@ ir_insn_t *rv_xabi_call(backend_profile_t *profile, ir_insn_t *call_insn) {
         ir_operand_t const *oper = &call_insn->operands[i];
         ir_prim_t           prim = ir_operand_prim(*oper);
         if (oper->type == IR_OPERAND_TYPE_STRUCT) {
-            rv_xabi_call_struct(profile, call_insn->code->func, &cc, oper->struct_frame->size, oper->struct_frame);
+            rv_xabi_call_struct(profile, call_insn->code->func, &cc, oper->struct_frame);
         } else if ((prim == IR_PRIM_f32 && f32) || (prim == IR_PRIM_f64 && f64)) {
             rv_xabi_call_float(profile, call_insn->code->func, &cc, prim, *oper);
         } else {
@@ -525,19 +534,15 @@ static void rv_xabi_entry_int(
 
     if (cc->gpr_args >= cc->gpr_avl) {
         // Passed on the stack.
-        if (!func->call_frame) {
-            func->call_frame = ir_frame_create(func, 0, 16, NULL);
-        }
-
         if (dest_reg_opt) {
-            cc->loc = IR_AFTER_INSN(ir_add_load(
-                cc->loc,
-                IR_RETVAL_VAR(dest_reg_opt),
-                IR_MEMREF(prim, IR_BADDR_FRAME(func->call_frame), .offset = cc->call_frame_offset)
-            ));
+            ir_frame_t *frame  = ir_frame_create(func, ptr_size, ptr_size, NULL);
+            frame->flags      |= IR_FRAME_FLAG_FIXED;
+            frame->offset      = -(int64_t)cc->link_frame_offset;
+            cc->loc            = IR_AFTER_INSN(
+                ir_add_load(cc->loc, IR_RETVAL_VAR(dest_reg_opt), IR_MEMREF(prim, IR_BADDR_FRAME(frame), .offset = 0))
+            );
         }
-        cc->call_frame_offset  += ptr_size;
-        func->call_frame->size  = cc->call_frame_offset;
+        cc->link_frame_offset += ptr_size;
 
     } else {
         // Passed in an integer register.
@@ -552,9 +557,8 @@ static void rv_xabi_entry_int(
 }
 
 // Entrypoint ABI: Struct parameters.
-static void rv_xabi_entry_struct(
-    backend_profile_t *profile, ir_func_t *func, rv_ccstate_t *cc, uint64_t size, ir_frame_t *dest_frame
-) {
+static void
+    rv_xabi_entry_struct(backend_profile_t *profile, ir_func_t *func, rv_ccstate_t *cc, ir_frame_t *dest_frame) {
     rv_profile_t   *rv_profile = (void *)profile;
     // clang-format off
     bool rv64;
@@ -610,11 +614,12 @@ static void rv_xabi_entry_struct(
         // Struct passed by reference.
         ir_var_t *ptr = ir_var_create(func, ptr_prim, NULL);
         rv_xabi_entry_int(profile, func, cc, ptr_prim, ptr);
-        cc->loc = IR_AFTER_INSN(ir_add_memcpy(
+        cc->loc = IR_AFTER_INSN(rv_abi_copy(
+            profile,
             cc->loc,
             IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(dest_frame)),
             IR_MEMREF(IR_N_PRIM, IR_BADDR_VAR(ptr)),
-            IR_OPERAND_CONST(IR_CONST_U64(size))
+            dest_frame
         ));
     }
 }
@@ -652,7 +657,7 @@ void rv_xabi_entry(backend_profile_t *profile, ir_func_t *func) {
         .loc               = IR_PREPEND(func->entry),
         .gpr_args          = 0,
         .fpr_args          = 0,
-        .call_frame_offset = 0,
+        .link_frame_offset = 0,
     };
 
     if (func->rettype.type == IR_FUNCRET_STRUCT && func->rettype.struct_type.size > 2 * ptr_size) {
@@ -699,7 +704,7 @@ void rv_xabi_entry(backend_profile_t *profile, ir_func_t *func) {
                 // Scalar needs more than one register, which is compatible with the struct passing ABI.
                 // Passing u128 and s128 on RV32 is a Lily-C extension, which will pass them by reference.
                 ir_frame_t *tmp = ir_frame_create(func, arg_size, arg_size, NULL);
-                rv_xabi_entry_struct(profile, func, &cc, arg_size, tmp);
+                rv_xabi_entry_struct(profile, func, &cc, tmp);
                 if (dest_var_opt) {
                     cc.loc = IR_AFTER_INSN(
                         ir_add_load(cc.loc, IR_RETVAL_VAR(dest_var_opt), IR_MEMREF(prim, IR_BADDR_FRAME(tmp)))
@@ -708,7 +713,7 @@ void rv_xabi_entry(backend_profile_t *profile, ir_func_t *func) {
             }
         } else {
             // Struct args.
-            rv_xabi_entry_struct(profile, func, &cc, arg_size, func->args[i].struct_frame);
+            rv_xabi_entry_struct(profile, func, &cc, func->args[i].struct_frame);
         }
     }
 }

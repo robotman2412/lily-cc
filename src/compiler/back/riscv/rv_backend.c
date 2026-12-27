@@ -144,7 +144,7 @@ static void rv_expand_la(ir_insn_t *insn) {
         reg    = mem.base_regno;
         offset = mem.offset;
     } else if (mem.base_type == IR_MEMBASE_FRAME) {
-        offset = mem.offset - (int64_t)mem.base_frame->offset;
+        offset = mem.offset - mem.base_frame->offset;
         reg    = RV_REG_S(0);
         if (!func->use_frame_ptr) {
             offset += (int64_t)func->stack_footprint;
@@ -217,7 +217,7 @@ static void rv_expand_mem(ir_insn_t *insn) {
         return;
     }
 
-    int64_t offset = mem->offset - (int64_t)mem->base_frame->offset;
+    int64_t offset = mem->offset - mem->base_frame->offset;
     regno_t reg    = RV_REG_S(0);
     if (!func->use_frame_ptr) {
         offset += (int64_t)func->stack_footprint;
@@ -226,19 +226,19 @@ static void rv_expand_mem(ir_insn_t *insn) {
 
     if (offset < -2048 || offset > 2047) {
         // Won't fit in the imm12 field.
-        int64_t offset_hi = (offset >> 12) + (offset < 0);
+        int64_t offset_hi = ((offset >> 12) + (offset < 0)) << 12;
         ir_add_mach_insn(
             IR_BEFORE_INSN(insn),
             true,
             IR_RETVAL_REG(RV_REG_T(0)),
-            &rv_insn_lui,
+            &rv_insn_li,
             1,
             (ir_operand_t const[]){
                 IR_OPERAND_CONST(IR_CONST_S64(offset_hi)),
             }
         );
-        offset = offset << 52 >> 52;
-        reg    = RV_REG_T(0);
+        offset -= offset_hi;
+        reg     = RV_REG_T(0);
     }
 
     *mem = IR_MEMREF(IR_N_PRIM, IR_BADDR_REG(reg), .offset = offset);

@@ -10,15 +10,15 @@ int main() {
     "\'\n"                                                                  // Expected '
     "\"\n"                                                                  // Expected "
     "0x0ffffffffffffffff\n"
-    "0x10000000000000000\n"                                                 // Constant is too large and was truncated to 0
+    "0x10000000000000000\n"                                                 // Requires i128 suffix
     "18446744073709551615\n"
-    "18446744073709551616\n"                                                // Constant is too large and was truncated to 0
+    "18446744073709551616\n"                                                // Requires i128 suffix
     "01777777777777777777777\n"
-    "02000000000000000000000\n"                                             // Constant is too large and was truncated to 0
+    "02000000000000000000000\n"                                             // Requires i128 suffix
     "0b01111111111111111111111111111111111111111111111111111111111111111\n"
-    "0b10000000000000000000000000000000000000000000000000000000000000000\n" // Constant is too large and was truncated to 0
-    "0x0ffffffffffffffffffffffffffffffff_x128\n"
-    "0x100000000000000000000000000000000_x128\n"                            // Constant is too large and was truncated to 0
+    "0b10000000000000000000000000000000000000000000000000000000000000000\n" // Requires i128 suffix
+    "0x0ffffffffffffffffffffffffffffffffi128\n"
+    "0x100000000000000000000000000000000i128\n"                             // Exceeds 128 bits
     "0x 0b\n"                                                               // Invalid hexadecimal/binary constant
     "0xg 0b2 1a 08\n"                                                       // Invalid hexadecimal/binary/decimal/octal constant
     "\"\\U0\\U00000000\\u0\\u0000\\x\\x0\"\n"                               // Invalid hexadecimal escape sequence (x3)
@@ -70,42 +70,30 @@ int main() {
     TEST_EXPECT_INT(diag->pos.col, 0);
     TEST_EXPECT_INT(diag->pos.len, 1);
 
-    // 0x10000000000000000
-    diag = (diagnostic_t *)diag->node.next;
-    TEST_ASSERT(diag != NULL);
-    TEST_EXPECT_STR(diag->msg, "Constant is too large and was truncated to 0 (0x0)");
-    TEST_EXPECT_INT(diag->pos.line, 3);
-    TEST_EXPECT_INT(diag->pos.col, 0);
-    TEST_EXPECT_INT(diag->pos.len, 19);
-    TEST_ASSERT(diag->lvl == DIAG_WARN);
+    // 2^64 in hexadecimal, decimal, octal and binary.
+    int const lengths[] = {19, 20, 23, 67};
+    for (int i = 0; i < 4; i++) {
+        diag = (diagnostic_t *)diag->node.next;
+        TEST_ASSERT(diag != NULL);
+        TEST_EXPECT_STR(diag->msg, "Integer literal is too large, but would fit 128-bit");
+        TEST_EXPECT_INT(diag->pos.line, 3 + 2 * i);
+        TEST_EXPECT_INT(diag->pos.col, 0);
+        TEST_EXPECT_INT(diag->pos.len, lengths[i]);
+        TEST_ASSERT(diag->lvl == DIAG_ERR);
 
-    // 18446744073709551616
-    diag = (diagnostic_t *)diag->node.next;
-    TEST_ASSERT(diag != NULL);
-    TEST_EXPECT_STR(diag->msg, "Constant is too large and was truncated to 0 (0x0)");
-    TEST_EXPECT_INT(diag->pos.line, 5);
-    TEST_ASSERT(diag->lvl == DIAG_WARN);
+        diag = (diagnostic_t *)diag->node.next;
+        TEST_ASSERT(diag != NULL);
+        TEST_EXPECT_STR(diag->msg, "If a 128-bit literal was intended, append the `i128` suffix");
+        TEST_EXPECT_INT(diag->pos.line, 3 + 2 * i);
+        TEST_ASSERT(diag->lvl == DIAG_HINT);
+    }
 
-    // 01777777777777777777777
+    // 2^128 cannot be represented even with the explicit suffix.
     diag = (diagnostic_t *)diag->node.next;
     TEST_ASSERT(diag != NULL);
-    TEST_EXPECT_STR(diag->msg, "Constant is too large and was truncated to 0 (0x0)");
-    TEST_EXPECT_INT(diag->pos.line, 7);
-    TEST_ASSERT(diag->lvl == DIAG_WARN);
-
-    // 0b10000000000000000000000000000000000000000000000000000000000000000
-    diag = (diagnostic_t *)diag->node.next;
-    TEST_ASSERT(diag != NULL);
-    TEST_EXPECT_STR(diag->msg, "Constant is too large and was truncated to 0 (0x0)");
-    TEST_EXPECT_INT(diag->pos.line, 9);
-    TEST_ASSERT(diag->lvl == DIAG_WARN);
-
-    // 0x100000000000000000000000000000000_x128
-    diag = (diagnostic_t *)diag->node.next;
-    TEST_ASSERT(diag != NULL);
-    TEST_EXPECT_STR(diag->msg, "Constant is too large and was truncated to 0 (0x0)");
+    TEST_EXPECT_STR(diag->msg, "Integer literal is too large, even for 128-bit");
     TEST_EXPECT_INT(diag->pos.line, 11);
-    TEST_ASSERT(diag->lvl == DIAG_WARN);
+    TEST_ASSERT(diag->lvl == DIAG_ERR);
 
     // 0x
     diag = (diagnostic_t *)diag->node.next;
@@ -173,6 +161,7 @@ int main() {
     TEST_EXPECT_INT(diag->pos.line, 15);
     TEST_ASSERT(diag->lvl == DIAG_ERR);
 
+    TEST_ASSERT(diag->node.next == NULL);
     tkn_ctx_delete(tkn_ctx);
     cctx_delete(cctx);
     TEST_OK();

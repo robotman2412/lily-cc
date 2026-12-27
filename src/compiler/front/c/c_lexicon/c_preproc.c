@@ -702,7 +702,7 @@ static token_t c_preproc_eval_get_helper(c_preproc_t *pre) {
         res = c_preproc_eval_has_attribute(pre, oper.pos, true);
     } else if (oper.type == TOKENTYPE_IDENT) {
         if (oper.subtype == C_PPNUMBER) {
-            res = c_tkn_conv_number(pre->shared->cctx, pre->shared->options->c_std, &oper);
+            res = c_tkn_conv_number(pre->shared->cctx, pre->shared->options, &oper);
         } else {
             return oper;
         }
@@ -1560,7 +1560,7 @@ emit:
 // through `c_tkn_conv_str`. Other token types pass through unchanged.
 token_t c_preproc_tkn_to_c_tkn(c_preproc_t *pre, token_t tkn) {
     if (tkn.type == TOKENTYPE_IDENT && tkn.subtype == C_PPNUMBER) {
-        token_t res = c_tkn_conv_number(pre->shared->cctx, pre->shared->options->c_std, &tkn);
+        token_t res = c_tkn_conv_number(pre->shared->cctx, pre->shared->options, &tkn);
         tkn_delete(tkn);
         return res;
     } else if (tkn.type == TOKENTYPE_IDENT) {
@@ -1583,7 +1583,7 @@ token_t c_preproc_tkn_to_c_tkn(c_preproc_t *pre, token_t tkn) {
             .subtype = keyw,
         };
     } else if (tkn.type == TOKENTYPE_SCONST && tkn.subtype != C_STR_ANGLEBRAC) {
-        token_t res = c_tkn_conv_str(pre->shared->cctx, pre->shared->options->c_std, &tkn);
+        token_t res = c_tkn_conv_str(pre->shared->cctx, pre->shared->options, &tkn);
         tkn_delete(tkn);
         return res;
     }

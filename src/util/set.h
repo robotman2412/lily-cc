@@ -79,10 +79,6 @@ struct set_get {
          _set_foreach_entry_ = (void *)set_next(set, (void *)_set_foreach_entry_),                                     \
               varname        = _set_foreach_entry_ ? ((set_ent_t *)_set_foreach_entry_)->value : NULL)
 
-#define set_foreach0(type, varname, set)                                                                               \
-    for (set_ent_t const *ent = set_next(set, NULL); ent; ent = set_next(set, ent))                                    \
-        for (type *varname = ent->value; varname; varname = NULL)
-
 // Vtable for string sets.
 extern set_vtable_t const str_set_vtable;
 // Vtable for pointer sets.

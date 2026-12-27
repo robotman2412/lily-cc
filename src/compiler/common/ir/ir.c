@@ -1400,6 +1400,13 @@ ir_insn_t *ir_add_memcpy(ir_insnloc_t loc, ir_memref_t dest, ir_memref_t src, ir
     );
 }
 
+// Emit a pointer to mem and advance loc past the lea.
+ir_operand_t ir_gen_address(ir_insnloc_t *loc, ir_memref_t mem, ir_prim_t ptr_prim) {
+    ir_var_t *ptr = ir_var_create(ir_insnloc_code(*loc)->func, ptr_prim, NULL);
+    *loc          = IR_AFTER_INSN(ir_add_lea(*loc, IR_RETVAL_VAR(ptr), mem));
+    return IR_OPERAND_VAR(ptr);
+}
+
 // Add an inline memory fill into the IR; may generate multiple instructions.
 // May use uint stores of size up to `store_max_prim` for inline memset, or implicitly call `memset`.
 // The fill value must be i8.
@@ -1424,13 +1431,25 @@ ir_insn_t *ir_gen_memset(
         fprintf(
             stderr,
             "BUG: ir_gen_memset size is exceedingly large (%" PRIu64 " bytes); "
-            "allowing implicit call to memcpy despite frontend request not to\n",
+            "allowing implicit call to memset despite frontend request not to\n",
             len
         );
         allow_implicit_call = true;
     }
     if (allow_implicit_call && len > ir_prim_bits(store_max_prim)) {
-        return ir_add_memset(loc, dest, fill, IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .constl = len})));
+        ir_operand_t dest_ptr = ir_gen_address(&loc, dest, usize_prim);
+        return ir_add_call(
+            loc,
+            IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memset")),
+            false,
+            (ir_retval_t){},
+            3,
+            (ir_operand_t[]){
+                dest_ptr,
+                fill,
+                IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .constl = len})),
+            }
+        );
     }
 
     ir_prim_t prim = store_max_prim;
@@ -1518,11 +1537,19 @@ static ir_insn_t *ir_gen_memcpy_impl(
 
         } else {
             // Implicit memcpy for non-constant data.
-            return ir_add_memcpy(
+            ir_operand_t dest_ptr = ir_gen_address(&loc, dest, usize_prim);
+            ir_operand_t src_ptr  = ir_gen_address(&loc, *(ir_memref_t const *)src, usize_prim);
+            return ir_add_call(
                 loc,
-                dest,
-                *(ir_memref_t const *)src,
-                IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .constl = len}))
+                IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memcpy")),
+                false,
+                (ir_retval_t){},
+                3,
+                (ir_operand_t[]){
+                    dest_ptr,
+                    src_ptr,
+                    IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .constl = len})),
+                }
             );
         }
     }

@@ -15,6 +15,7 @@ front_c_srcs = [
     'c_semantic/c_ir.c',
     'c_types/c_types.c',
     'c_compiler.c',
+    'c_options.c',
 ]
 
 front_c_include = [

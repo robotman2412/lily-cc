@@ -839,14 +839,15 @@ void cir_trans_unit_delete(cir_trans_unit_t *node) {
 
 
 cir_scope_t *cir_scope_create(cir_scope_type_t kind, cir_scope_t *parent) {
-    cir_scope_t *scope = lilycc_malloc(sizeof(cir_scope_t));
-    scope->type        = kind;
-    scope->parent      = parent;
-    scope->values      = STR_MAP_EMPTY;
-    scope->typedefs    = STR_MAP_EMPTY;
-    scope->tags        = STR_MAP_EMPTY;
-    scope->labels      = STR_MAP_EMPTY;
-    scope->gotos       = PTR_SET_EMPTY;
+    cir_scope_t *scope         = lilycc_malloc(sizeof(cir_scope_t));
+    scope->type                = kind;
+    scope->parent              = parent;
+    scope->nearest_return_type = parent && kind != CIR_SCOPE_FUNC ? parent->nearest_return_type : NULL;
+    scope->values              = STR_MAP_EMPTY;
+    scope->typedefs            = STR_MAP_EMPTY;
+    scope->tags                = STR_MAP_EMPTY;
+    scope->labels              = STR_MAP_EMPTY;
+    scope->gotos               = PTR_SET_EMPTY;
     return scope;
 }
 
@@ -961,6 +962,7 @@ bool cir_scope_add_typedef(cctx_t *ctx, cir_scope_t *scope, char const *name, po
     cir_typedef_t const *exist = map_get(&scope->typedefs, name);
     if (exist) {
         if (c_type_is_identical(exist->type, type, true)) {
+            c_type_delete(type);
             return true;
         }
         c_type_delete(type);

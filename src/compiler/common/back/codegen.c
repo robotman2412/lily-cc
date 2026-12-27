@@ -404,14 +404,18 @@ static void cg_expand_memcpy(backend_profile_t *profile, ir_insn_t *insn) {
             profile->is_big_endian
         );
     } else {
-    must_call:
+    must_call:;
+        ir_insnloc_t loc      = IR_AFTER_INSN(insn);
+        ir_prim_t    ptr_prim = profile->ptr_bits - LILY_8_BITS + IR_PRIM_i8;
+        ir_operand_t dest_ptr = ir_gen_address(&loc, dest, ptr_prim);
+        ir_operand_t src_ptr  = ir_gen_address(&loc, src, ptr_prim);
         ir_add_call(
-            IR_AFTER_INSN(insn),
+            loc,
             IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memcpy")),
             false,
             (ir_retval_t){},
             3,
-            insn->operands
+            (ir_operand_t[]){dest_ptr, src_ptr, insn->operands[2]}
         );
     }
 
@@ -448,14 +452,17 @@ static void cg_expand_memset(backend_profile_t *profile, ir_insn_t *insn) {
             true
         );
     } else {
-    must_call:
+    must_call:;
+        ir_insnloc_t loc      = IR_AFTER_INSN(insn);
+        ir_prim_t    ptr_prim = profile->ptr_bits - LILY_8_BITS + IR_PRIM_i8;
+        ir_operand_t dest_ptr = ir_gen_address(&loc, dest, ptr_prim);
         ir_add_call(
-            IR_AFTER_INSN(insn),
+            loc,
             IR_MEMREF(IR_N_PRIM, IR_BADDR_SYM("memset")),
             false,
             (ir_retval_t){},
             3,
-            insn->operands
+            (ir_operand_t[]){dest_ptr, fill, insn->operands[2]}
         );
     }
 
@@ -665,17 +672,26 @@ static void cg_promote_var_1(backend_profile_t *profile, ir_var_t *orig) {
 }
 
 static void cg_alloc_one_frame(ir_func_t *func, ir_frame_t *frame) {
+    if (frame->flags & IR_FRAME_FLAG_FIXED) {
+        return;
+    }
     if (func->stack_footprint % frame->align) {
         func->stack_footprint += frame->align - func->stack_footprint % frame->align;
     }
     func->stack_footprint += frame->size;
-    frame->offset          = func->stack_footprint;
+    frame->offset          = (int64_t)func->stack_footprint;
 }
 
 // Rather naive stack frame allocator; sort most-aligned frame first, call frame always at the end.
 static void cg_alloc_frames(backend_profile_t *profile, ir_func_t *func) {
+    // The link frame, if it exists, is the first stack frame and its offset is controlled entirely by the backend.
     if (func->link_frame) {
-        cg_alloc_one_frame(func, func->link_frame);
+        int64_t initial_footprimt = func->link_frame->offset + (int64_t)func->link_frame->size;
+        if (initial_footprimt < 0) {
+            fprintf(stderr, "BUG: initial stack offset is negative\n");
+            abort();
+        }
+        func->stack_footprint = (uint64_t)initial_footprimt;
     }
     dlist_foreach_node(ir_frame_t, frame, &func->frames_list) {
         if (frame != func->call_frame && frame != func->link_frame) {
@@ -704,8 +720,22 @@ void codegen(backend_profile_t *profile, ir_func_t *func) {
         changed |= opt_unused_vars(func);
     }
 
-    // Replace arithmetic that is not supported with function calls.
-    func->is_leaf = true; // We also check whether it is a leaf function while we're iterating all instructions.
+    // Expand memory operations before leaf detection and ABI lowering so both see generated calls.
+    dlist_foreach_node(ir_code_t, code, &func->code_list) {
+        ir_insn_t *insn = (ir_insn_t *)code->insns.head;
+        while (insn) {
+            ir_insn_t *next = (ir_insn_t *)insn->node.next;
+            if (!profile->has_isel_memcpy && insn->type == IR_INSN_MEMCPY) {
+                cg_expand_memcpy(profile, insn);
+            } else if (!profile->has_isel_memset && insn->type == IR_INSN_MEMSET) {
+                cg_expand_memset(profile, insn);
+            }
+            insn = next;
+        }
+    }
+
+    // Replace unsupported arithmetic with function calls and identify leaf functions.
+    func->is_leaf = true;
     dlist_foreach_node(ir_code_t, code, &func->code_list) {
         ir_insn_t *insn = (ir_insn_t *)code->insns.head;
         while (insn) {
@@ -722,7 +752,7 @@ void codegen(backend_profile_t *profile, ir_func_t *func) {
 
     // TODO: Deduplication of return code.
 
-    // Expand the ABI definition.
+    // Expand the entry ABI.
     assert(func->enforce_ssa);
     func->enforce_ssa = false;
     profile->backend->xabi_entry(profile, func);
@@ -740,20 +770,6 @@ void codegen(backend_profile_t *profile, ir_func_t *func) {
     dlist_foreach_node(ir_code_t, code, &func->code_list) {
         dlist_foreach_node(ir_insn_t, insn, &code->insns) {
             cg_normalize_op_order(insn);
-        }
-    }
-
-    // Expand memcpy and memset sequences.
-    dlist_foreach_node(ir_code_t, code, &func->code_list) {
-        ir_insn_t *insn = (ir_insn_t *)code->insns.head;
-        while (insn) {
-            ir_insn_t *next = (ir_insn_t *)insn->node.next;
-            if (!profile->has_isel_memcpy && insn->type == IR_INSN_MEMCPY) {
-                cg_expand_memcpy(profile, insn);
-            } else if (!profile->has_isel_memset && insn->type == IR_INSN_MEMSET) {
-                cg_expand_memset(profile, insn);
-            }
-            insn = next;
         }
     }
 

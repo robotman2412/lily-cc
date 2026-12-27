@@ -46,6 +46,13 @@ ir_func_t *c_lower_func(c_compiler_t *cc, cir_func_t const *func) {
     };
 
     ir_func_t *ir = ir_func_create(func->name, NULL, type->args.len);
+    if (type->returns.prim == C_COMP_STRUCT || type->returns.prim == C_COMP_UNION) {
+        uint64_t size, align;
+        if (!c_type_get_size(cc, type->returns, &size, &align)) {
+            UNREACHABLE();
+        }
+        ir->rettype = (ir_funcret_t){.type = IR_FUNCRET_STRUCT, .struct_type = {.size = size, .align = align}};
+    }
     map_foreach_key(char const *, name, &func->scope->labels) {
         ir_code_t *code = ir_code_create(ir, name);
         map_set(&labels, name, code);
@@ -1110,17 +1117,19 @@ ir_code_t *
         if (!c_type_get_size(cc, return_stmt->value->common.type, &size, &align)) {
             UNREACHABLE();
         }
-        ir_frame_t *frame = ir_frame_create(code->func, size, align, NULL);
-
-        ir_add_memcpy(
-            IR_APPEND(code),
-            IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(frame)),
-            res.val.mem,
-            IR_OPERAND_CONST(((ir_const_t){
-                .prim_type = usize_prim,
-                .const128  = ui128(size),
-            }))
-        );
+        // A whole stack object is already in the form required by the return ABI.
+        ir_frame_t *frame;
+        if (res.val.mem.base_type == IR_MEMBASE_FRAME && !res.val.mem.offset && res.val.mem.base_frame->size == size) {
+            frame = res.val.mem.base_frame;
+        } else {
+            frame = ir_frame_create(code->func, size, align, NULL);
+            ir_add_memcpy(
+                IR_APPEND(code),
+                IR_MEMREF(IR_N_PRIM, IR_BADDR_FRAME(frame)),
+                res.val.mem,
+                IR_OPERAND_CONST(((ir_const_t){.prim_type = usize_prim, .const128 = ui128(size)}))
+            );
+        }
         ir_add_return1(IR_APPEND(code), IR_OPERAND_STRUCT(frame));
 
     } else {

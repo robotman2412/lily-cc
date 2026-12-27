@@ -92,9 +92,9 @@ bool           c_is_first_sym_char(int c);
 bool           c_is_sym_char(int c);
 
 // Convert preprocessing number token to C number token.
-token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn);
+token_t c_tkn_conv_number(cctx_t *cctx, c_options_t const *options, token_t const *pre_tkn);
 // Tokenize string or character constant.
-token_t c_tkn_conv_str(cctx_t *cctx, long c_std, token_t const *pre_tkn);
+token_t c_tkn_conv_str(cctx_t *cctx, c_options_t const *options, token_t const *pre_tkn);
 
 // Wrapper around `srcfile_getc` that handles `\` for newline escapes.
 int      c_srcfile_getc(srcfile_t *srcfile, pos_t *pos);

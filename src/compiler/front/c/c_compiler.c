@@ -5,6 +5,7 @@
 
 #include "c_compiler.h"
 
+#include "c_options.h"
 #include "c_parser.h"
 #include "c_preproc.h"
 #include "c_tokenizer.h"
@@ -25,6 +26,10 @@ c_compiler_t *c_compiler_create(cctx_t *cctx, c_options_t options) {
     c_compiler_t *cc = lilycc_calloc(1, sizeof(c_compiler_t));
     cc->cctx         = cctx;
     cc->options      = options;
+    if (!c_generate_derived_options(&cc->options)) {
+        lilycc_free(cc);
+        return NULL;
+    }
 
     return cc;
 }

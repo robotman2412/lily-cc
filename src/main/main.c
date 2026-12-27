@@ -158,12 +158,14 @@ static void compile_c(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) 
     c_compiler_t *cc = c_compiler_create(
         cctx,
         (c_options_t){
-            .c_std          = C_STD_def,
-            .char_is_signed = true,
-            .short16        = true,
-            .int32          = true,
-            .long64         = true,
-            .size_type      = C_PRIM_ULONG,
+            .c_std           = C_STD_def,
+            .gnu_ext_enable  = true,
+            .lily_ext_enable = true,
+            .char_is_signed  = true,
+            .short16         = true,
+            .int32           = true,
+            .long64          = true,
+            .size_type       = C_PRIM_ULONG,
         }
     );
     tokenizer_t      *tctx = c_tokenizer_create(cc, src, true);

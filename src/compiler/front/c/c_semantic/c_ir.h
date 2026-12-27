@@ -629,6 +629,8 @@ struct cir_scope {
     cir_scope_type_t type;
     // Parent scope, or `NULL` for global scope.
     cir_scope_t     *parent;
+    // Borrowed from the nearest function signature, or NULL outside a valid function.
+    c_type_t const  *nearest_return_type;
     // Values namespace: `char *` -> `cir_scope_val_t *` (owned share).
     map_t            values;
     // Typedefs namespace: `char *` -> `cir_typedef_t *` (owned).

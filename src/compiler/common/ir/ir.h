@@ -141,6 +141,9 @@ ir_insn_t *ir_add_memset(ir_insnloc_t loc, ir_memref_t dest, ir_operand_t fill, 
 // Add a memory copying intrinsic.
 ir_insn_t *ir_add_memcpy(ir_insnloc_t loc, ir_memref_t dest, ir_memref_t src, ir_operand_t size);
 
+// Emit a pointer to mem and advance loc past the lea.
+ir_operand_t ir_gen_address(ir_insnloc_t *loc, ir_memref_t mem, ir_prim_t ptr_prim);
+
 // Add an inline memory fill into the IR; may generate multiple instructions.
 // May use uint stores of size up to `store_max_prim` for inline memset, or implicitly call `memset`.
 // The fill value must be i8.

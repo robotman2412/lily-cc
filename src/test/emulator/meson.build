@@ -1,10 +1,13 @@
 test_cases = [
+    'abi-clobber',
+    # 'abi-return',
     'empty',
     # 'control-flow',
     'crc32',
     'doubly-linked-list',
     'int-unary',
     'int-arithmetic',
+    # 'large-aggregate',
     'printing',
     'sort',
     'string-builder',
@@ -32,6 +35,33 @@ if riscv_gcc.found() and qemu_riscv.found()
             depend_files: 'common/polyfill.h',
             capture: true,
         )
+        if case_name == 'abi-return'
+            driver = custom_target(
+                'riscv-abi-return',
+                input: [assembly, 'abi-return-driver.c'],
+                output: 'abi-return.elf',
+                command: [riscv_gcc, '-O2', '-static', '@INPUT@', '-o', '@OUTPUT@'],
+            )
+            foreach scenario : ['narrow', 'wide']
+                test('riscv-abi-return-' + scenario, qemu_riscv, args: [driver, scenario])
+            endforeach
+            continue
+        endif
+        if case_name == 'abi-clobber'
+            foreach reg : ['ra', 't0']
+                name = 'riscv-abi-clobber-' + reg
+                driver = custom_target(
+                    name,
+                    input: [assembly, 'abi-clobber-driver.c'],
+                    output: name + '.elf',
+                    command: [riscv_gcc, '-static', '-DJUMP_REG="' + reg + '"', '@INPUT@', '-o', '@OUTPUT@'],
+                )
+                foreach scenario : ['scalar', 'pointer', 'expression', 'arguments', 'ten-arguments', 'repeated', 'by-value', 'hidden-return']
+                    test(name + '-' + scenario, qemu_riscv, args: [driver, scenario])
+                endforeach
+            endforeach
+            continue
+        endif
         program = custom_target(
             'riscv-' + case_name + '-elf',
             input: [assembly, polyfill],

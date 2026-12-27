@@ -260,11 +260,35 @@ cir_stmt_t *c_compile_stmt_label(c_compiler_t *cc, cir_scope_t *scope, c_ast_stm
 
 // Compile a return statement.
 cir_stmt_t *c_compile_stmt_return(c_compiler_t *cc, cir_scope_t *scope, c_ast_stmt_return_t const *stmt) {
+    c_type_t const *expected = scope->nearest_return_type;
+    if (!expected) {
+        return NULL; // The function signature failed to compile.
+    }
+    if (!stmt->value && expected->prim != C_PRIM_VOID) {
+        cctx_diagnostic(cc->cctx, stmt->pos, DIAG_ERR, "Non-void function must return a value");
+        return NULL;
+    }
+
     cir_expr_t *retval = NULL;
     if (stmt->value) {
         retval = c_compile_expr_exprs(cc, scope, stmt->value);
         if (!retval) {
             return NULL;
+        }
+        retval = cir_array_decay(cc, retval);
+        if (!retval) {
+            return NULL;
+        }
+        if (!c_type_is_compatible(*expected, retval->common.type)) {
+            cctx_diagnostic(cc->cctx, retval->common.pos, DIAG_ERR, "Incompatible return type");
+            cir_expr_delete(retval);
+            return NULL;
+        }
+        if (!c_type_is_identical(*expected, retval->common.type, false)) {
+            retval = cir_raw_cast(cc, retval->common.pos, c_type_clone(*expected), retval);
+            if (!retval) {
+                return NULL;
+            }
         }
     }
     return cir_stmt_create_return(cir_return_create(stmt->pos, retval));

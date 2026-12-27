@@ -449,7 +449,11 @@ VEC_TYPE_DEF(vec_ir_var_t, ir_var_t *);
 // IR frame is a call frame.
 // Call frames are always at the bottom the the stack,
 // and always relative to the stack pointer register.
-#define IR_FRAME_FLAG_CALL_FRAME (1 << 0)
+#define IR_FRAME_FLAG_CALL_FRAME (1u << 0)
+// IR frame has a fixed offset.
+// Fixed-offset frames are used for parameters passed by stack;
+// Their offset is determined by the backend.
+#define IR_FRAME_FLAG_FIXED      (1u << 1)
 
 // IR stack frame.
 struct ir_frame {
@@ -468,7 +472,7 @@ struct ir_frame {
     // Frame size.
     uint64_t     size;
     // Offset from frame pointer (stack pointer on function entry).
-    uint64_t     offset;
+    int64_t      offset;
     // Flags (e.g. is a call frame).
     uint32_t     flags;
     bool         visited;
@@ -850,12 +854,10 @@ struct ir_func {
     size_t        args_len;
     // Implicit out parameter pointer.
     ir_var_t     *retval_ptr;
-    // The stack frame for arguments passed to this function on the stack.
-    // For variadic functions, may in reality be larger than what IR says.
+    // Stack frame used to pass arguments to callee functions.
     ir_frame_t   *call_frame;
-    // The stack frame to use for frame link and return address.
-    // Always allocated to offset 0.
-    // For use by the backend only.
+    // Stack frame containing arguments passed to this function, the link address and return address.
+    // The size and offset of this frame determine the initial offset of normal stack frames.
     ir_frame_t   *link_frame;
     // Function arguments.
     ir_funcarg_t *args;

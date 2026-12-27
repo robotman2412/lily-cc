@@ -9,6 +9,7 @@
 #include "backend.h"
 #include "bitops.h"
 #include "ir.h"
+#include "ir_serialization.h"
 #include "ir_types.h"
 #include "lilycc_malloc.h"
 #include "list.h"
@@ -20,6 +21,7 @@
 #include <limits.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 
@@ -76,39 +78,104 @@ static ra_node_t *alloc_reg_node(set_t *ra_nodes, map_t *ra_regs, regno_t regno)
     return node;
 }
 
-// Perform liveness analisys for variables in a function.
-// Assumes at least trivial dead-code elimination has been done.
-// Returns a map of `ir_var_t *` -> `ra_node_t *`.
-ra_nodes_t ra_liveness(ir_func_t const *func) {
-    // TODO: This may need to be changed to increase efficiency.
+// Lifetime analysis graph node.
+typedef struct lt_node lt_node_t;
+struct lt_node {
+    // Associated IR instruction.
+    ir_insn_t const *insn;
 
-    // Lifetime analisys graph node.
-    typedef struct lt_node lt_node_t;
-    struct lt_node {
-        // Associated IR instruction.
-        ir_insn_t const *insn;
+    // Number of predecessor nodes.
+    size_t      pred_len;
+    // Predecessor nodes.
+    lt_node_t **pred;
+    // Successor nodes. The most possible here is two (in case of branch instructions).
+    lt_node_t  *succ0, *succ1;
 
-        // Number of predecessor nodes.
-        size_t      pred_len;
-        // Predecessor nodes.
-        lt_node_t **pred;
-        // Successor nodes. The most possible here is two (in case of branch instructions).
-        lt_node_t  *succ0, *succ1;
+    // Variables referenced by this node.
+    set_t use;
+    // Variables defined by this node.
+    set_t def;
 
-        // Variables referenced by this node.
-        set_t use;
-        // Variables defined by this node.
-        set_t def;
+    // Live on entry.
+    set_t in;
+    // Live on exit, including definitions added by the solver.
+    set_t out;
 
-        // Variables defined by a predecessor.
-        set_t in;
-        // Variables referenced by a successor.
-        set_t out;
+    // Is currently in the dirty set.
+    bool dirty;
+};
 
-        // Is currently in the dirty set.
-        bool dirty;
-    };
+static void dump_vars(char const *label, set_t const *vars) {
+    fprintf(stderr, " %s={", label);
+    char const *sep = "";
+    set_foreach(ir_var_t, var, vars) {
+        fprintf(stderr, "%s%%%s", sep, var->name);
+        sep = " ";
+    }
+    fputc('}', stderr);
+}
 
+static void dump_liveness(backend_profile_t const *profile, lt_node_t const *nodes, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        lt_node_t const *n = &nodes[i];
+        if (!i || nodes[i - 1].insn->code != n->insn->code) {
+            fprintf(stderr, "block %%%s\n", n->insn->code->name);
+        }
+        fprintf(stderr, "[%zu] ", i);
+        ir_insn_serialize(n->insn, profile, stderr);
+        fputs("\n    pred={", stderr);
+        for (size_t j = 0; j < n->pred_len; j++) {
+            fprintf(stderr, "%s%td", j ? " " : "", n->pred[j] - nodes);
+        }
+        fputs("} succ={", stderr);
+        if (n->succ0) {
+            fprintf(stderr, "%td", n->succ0 - nodes);
+        }
+        if (n->succ1) {
+            fprintf(stderr, "%s%td", n->succ0 ? " " : "", n->succ1 - nodes);
+        }
+        fputc('}', stderr);
+        dump_vars("use", &n->use);
+        dump_vars("def", &n->def);
+        dump_vars("in", &n->in);
+        dump_vars("out", &n->out);
+        fputc('\n', stderr);
+    }
+}
+
+static void dump_node(backend_profile_t const *profile, ra_node_t const *node) {
+    if (node->var) {
+        fprintf(stderr, "%%%s", node->var->name);
+    } else {
+        fprintf(stderr, "$%s", profile->gpr_names[node->regno]);
+    }
+}
+
+// Print the actual outgoing links, including asymmetric edges to or from fixed registers.
+static void dump_graph(backend_profile_t const *profile, ra_nodes_t const *graph, bool colored) {
+    fputs(colored ? "interference after coloring\n" : "interference before simplification\n", stderr);
+    set_foreach(ra_node_t, node, &graph->nodes) {
+        dump_node(profile, node);
+        if (colored && node->var) {
+            if (node->regno == REGNO_NONE) {
+                fputs(" [uncolored]", stderr);
+            } else {
+                fprintf(stderr, " [$%s]", profile->gpr_names[node->regno]);
+            }
+        }
+        fputs(" ->", stderr);
+        set_foreach(ra_node_t, link, &node->links) {
+            fputc(' ', stderr);
+            dump_node(profile, link);
+            if (colored && node->regno != REGNO_NONE && node->regno == link->regno) {
+                fputs("(!conflict)", stderr);
+            }
+        }
+        fputc('\n', stderr);
+    }
+}
+
+static ra_nodes_t analyze_liveness(ir_func_t const *func, backend_profile_t const *debug_profile) {
     size_t     lt_nodes_len = 0;
     lt_node_t *lt_nodes;
     map_t      insn_to_node = PTR_MAP_EMPTY;
@@ -267,6 +334,10 @@ ra_nodes_t ra_liveness(ir_func_t const *func) {
         }
     }
 
+    if (debug_profile) {
+        dump_liveness(debug_profile, lt_nodes, lt_nodes_len);
+    }
+
     // Cleanup.
     for (size_t i = 0; i < lt_nodes_len; i++) {
         lt_node_t *node = &lt_nodes[i];
@@ -285,6 +356,10 @@ ra_nodes_t ra_liveness(ir_func_t const *func) {
         .nodes  = ra_nodes,
         .by_var = ra_vars,
     };
+}
+
+ra_nodes_t ra_liveness(ir_func_t const *func) {
+    return analyze_liveness(func, NULL);
 }
 
 // Delete an `ra_nodes_t`.
@@ -371,7 +446,7 @@ void ra_spill_cost(backend_profile_t *profile, ra_node_t *node) {
     node->spill_cost = 1024 * (int64_t)node->var->used_at.len / ttu;
 }
 
-static void ra_spill(backend_profile_t *profile, ra_nodes_t nodes) {
+static void ra_spill(backend_profile_t *profile, ra_nodes_t nodes, bool debug) {
     int64_t   spill_cost = INT64_MAX;
     ir_var_t *to_spill   = NULL;
 
@@ -417,6 +492,9 @@ static void ra_spill(backend_profile_t *profile, ra_nodes_t nodes) {
         abort();
     }
 
+    if (debug) {
+        fprintf(stderr, "spill %%%s (cost %lld)\n", to_spill->name, (long long)spill_cost);
+    }
     uint64_t    size     = ir_prim_size(to_spill->orig_prim_type);
     ir_frame_t *frame    = ir_frame_create(to_spill->func, size, size, NULL);
     set_t       orig_def = PTR_SET_EMPTY;
@@ -529,8 +607,8 @@ static void choose_one_reg(backend_profile_t *profile, ra_node_t *node, uint32_t
         any_match  = true;
 
         // Check register is free in neighbors.
-        set_foreach(ra_node_t, node, &node->links) {
-            if (node->regno == regno) {
+        set_foreach(ra_node_t, link, &node->links) {
+            if (link->regno == regno) {
                 goto next;
             }
         }
@@ -626,9 +704,21 @@ void regalloc(backend_profile_t *profile, ir_func_t *func) {
         }
     }
 
-    ra_nodes_t nodes;
+    char const *filter  = getenv("LILYCC_DUMP_RA");
+    bool        debug   = filter && (!strcmp(filter, "*") || !strcmp(filter, func->name));
+    size_t      attempt = 0;
+    ra_nodes_t  nodes;
 again:
-    nodes = ra_liveness(func);
+    if (debug) {
+        fprintf(stderr, "\nRA <%s> attempt %zu\n", func->name, ++attempt);
+        if (func->retval_ptr) {
+            fprintf(stderr, "hidden return pointer = %%%s\n", func->retval_ptr->name);
+        }
+    }
+    nodes = analyze_liveness(func, debug ? profile : NULL);
+    if (debug) {
+        dump_graph(profile, &nodes, false);
+    }
 
     vec_ra_node_t stack = {0};
 
@@ -646,7 +736,7 @@ unconstrained: // Unconstrained, uncolored nodes.
     }
 constrained: // Constrained, uncolored nodes.
     set_foreach(ra_node_t, node, &nodes.nodes) {
-        if (node->regno != REGNO_NONE) {
+        if (node->regno == REGNO_NONE) {
             pop_node(&nodes, node);
             vec_push(&stack, node);
             goto constrained;
@@ -665,13 +755,33 @@ constrained: // Constrained, uncolored nodes.
     while (stack.len) {
         ra_node_t *node = vec_pop(&stack);
         push_node(&nodes, node);
+        if (debug) {
+            fputs("restore ", stderr);
+            dump_node(profile, node);
+            fputs("  colored neighbors:", stderr);
+            set_foreach(ra_node_t, link, &node->links) {
+                if (link->regno != REGNO_NONE) {
+                    fprintf(stderr, " $%s", profile->gpr_names[link->regno]);
+                }
+            }
+        }
         choose_one_reg(profile, node, callee_save, func->use_frame_ptr);
+        if (debug) {
+            if (node->regno == REGNO_NONE) {
+                fputs("  => uncolored\n", stderr);
+            } else {
+                fprintf(stderr, "  => $%s\n", profile->gpr_names[node->regno]);
+            }
+        }
         must_spill |= node->regno == REGNO_NONE;
     }
 
+    if (debug) {
+        dump_graph(profile, &nodes, true);
+    }
     if (must_spill) {
         // Must spill a node.
-        ra_spill(profile, nodes);
+        ra_spill(profile, nodes, debug);
         memset(callee_save, 0, (profile->gpr_count + 31u) / 32u * sizeof(uint32_t));
         goto again;
     }

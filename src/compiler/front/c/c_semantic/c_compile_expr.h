@@ -19,6 +19,13 @@ cir_expr_t *c_compile_expr(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr_t co
 bool c_is_const_expr(cir_expr_t const *expr);
 bool c_is_int_const_expr(cir_expr_t const *expr);
 
+// Convert an array expression to a pointer to its first element.
+cir_expr_t *cir_array_decay(c_compiler_t *cc, cir_expr_t *val);
+
+// Perform or const-propagate a cast.
+// Transfers ownership of `type`.
+cir_expr_t *cir_raw_cast(c_compiler_t *cc, pos_t pos, c_type_t type, cir_expr_t *val);
+
 // Compile a ternary expression.
 cir_expr_t *c_compile_expr_ternary(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr_ternary_t const *expr);
 // Compile an index expression.
@@ -48,8 +55,7 @@ cir_expr_t *c_compile_expr_exprs(c_compiler_t *cc, cir_scope_t *scope, c_ast_exp
 cir_expr_t *c_compile_expr_sizealign(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr_sizealign_t const *sizealign);
 
 // Convert a scalar initializer to its declared type.
-cir_expr_t *
-    c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim);
+cir_expr_t *c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_initval_t const *val, c_prim_t prim);
 
 // Compile a compound literal/initializer given a known target type.
 cir_expr_t *c_compile_compinit(

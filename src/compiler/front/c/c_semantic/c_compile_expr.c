@@ -179,7 +179,7 @@ static c_prim_t usual_arith_conv(c_compiler_t *cc, c_type_ref_t type, c_type_ref
 
 // Perform or const-propagate a cast.
 // Transfers ownership of `type`.
-static cir_expr_t *raw_cast(c_compiler_t *cc, pos_t pos, c_type_t type, cir_expr_t *val) {
+cir_expr_t *cir_raw_cast(c_compiler_t *cc, pos_t pos, c_type_t type, cir_expr_t *val) {
     if (c_type_is_identical(type, val->common.type, true)) {
         return val;
     } else if (!c_type_is_castable(type, val->common.type)) {
@@ -235,8 +235,8 @@ static cir_expr_t *raw_calc(c_compiler_t *cc, pos_t pos, cir_calc_op_t op, cir_e
         type = c_type_clone(ltyp);
     } else {
         type = C_TYPE_FROM_PRIM(prim);
-        lhs  = raw_cast(cc, lhs->common.pos, C_TYPE_FROM_PRIM(prim), lhs);
-        rhs  = raw_cast(cc, rhs->common.pos, C_TYPE_FROM_PRIM(prim), rhs);
+        lhs  = cir_raw_cast(cc, lhs->common.pos, C_TYPE_FROM_PRIM(prim), lhs);
+        rhs  = cir_raw_cast(cc, rhs->common.pos, C_TYPE_FROM_PRIM(prim), rhs);
     }
     if (op >= CIR_CALC_LAND) {
         type = C_TYPE_FROM_PRIM(C_PRIM_SINT);
@@ -305,7 +305,7 @@ static cir_expr_t *raw_addrof(c_compiler_t *cc, pos_t pos, cir_expr_t *val) {
 }
 
 // Do array decay if needed.
-static cir_expr_t *array_decay(c_compiler_t *cc, cir_expr_t *val) {
+cir_expr_t *cir_array_decay(c_compiler_t *cc, cir_expr_t *val) {
     c_type_ref_t type = val->common.type;
 
     if (type.prim != C_COMP_ARRAY) {
@@ -315,7 +315,7 @@ static cir_expr_t *array_decay(c_compiler_t *cc, cir_expr_t *val) {
     cir_expr_t *tmp = raw_addrof(cc, val->common.pos, val);
     assert(tmp != NULL);
     c_type_t ptr_rc = c_type_clone_pointer(type.extra->inner);
-    return raw_cast(cc, val->common.pos, ptr_rc, tmp);
+    return cir_raw_cast(cc, val->common.pos, ptr_rc, tmp);
 }
 
 // Emit a calculation operation as C IR.
@@ -323,8 +323,8 @@ static cir_expr_t *array_decay(c_compiler_t *cc, cir_expr_t *val) {
 // Does not assign; `is_assign` is only used to check arithmetic rules.
 static cir_expr_t *
     expand_calc(c_compiler_t *cc, pos_t pos, cir_calc_op_t op, cir_expr_t *lhs, cir_expr_t *rhs, bool is_assign) {
-    lhs = array_decay(cc, lhs);
-    rhs = array_decay(cc, rhs);
+    lhs = cir_array_decay(cc, lhs);
+    rhs = cir_array_decay(cc, rhs);
     if (!lhs || !rhs) {
         goto error;
     }
@@ -361,7 +361,7 @@ static cir_expr_t *
         if (!sub) {
             return NULL;
         }
-        cir_expr_t *cast = raw_cast(cc, pos, C_TYPE_FROM_PRIM(ptrdiff_prim), sub);
+        cir_expr_t *cast = cir_raw_cast(cc, pos, C_TYPE_FROM_PRIM(ptrdiff_prim), sub);
         assert(cast != NULL);
         cir_expr_t *div
             = raw_calc(cc, pos, CIR_CALC_DIV, cast, c_compile_synth_iconst(cc, pos, ptrdiff_prim, ui128(size)));
@@ -391,7 +391,7 @@ static cir_expr_t *
             goto error;
         }
 
-        cir_expr_t *cast1 = raw_cast(cc, pos, C_TYPE_FROM_PRIM(cc->options.size_type), rhs);
+        cir_expr_t *cast1 = cir_raw_cast(cc, pos, C_TYPE_FROM_PRIM(cc->options.size_type), rhs);
         assert(cast1 != NULL);
         cir_expr_t *offset = raw_calc(
             cc,
@@ -401,7 +401,7 @@ static cir_expr_t *
             c_compile_synth_iconst(cc, pos, cc->options.size_type, ui128(size))
         );
         assert(offset != NULL);
-        cir_expr_t *cast2 = raw_cast(cc, pos, c_type_clone(ltyp), offset);
+        cir_expr_t *cast2 = cir_raw_cast(cc, pos, c_type_clone(ltyp), offset);
         assert(cast2 != NULL);
         return raw_calc(cc, pos, op, lhs, cast2);
     }
@@ -442,7 +442,7 @@ static cir_expr_t *expand_calc_assign(c_compiler_t *cc, pos_t pos, cir_calc_op_t
     }
     if (!c_type_is_identical(calc->common.type, tmp->common.type, false)) {
         // Cast should always succeed because of prior type checks in `expand_calc`.
-        calc = raw_cast(cc, pos, c_type_clone(tmp->common.type), calc);
+        calc = cir_raw_cast(cc, pos, c_type_clone(tmp->common.type), calc);
         assert(calc != NULL);
     }
 
@@ -761,7 +761,7 @@ cir_expr_t *c_compile_expr_infix(c_compiler_t *cc, cir_scope_t *scope, c_ast_exp
             goto error;
         }
         // Insert an implicit cast if the RHS type differs.
-        rhs = raw_cast(cc, rhs->common.pos, c_type_clone(ltyp), rhs);
+        rhs = cir_raw_cast(cc, rhs->common.pos, c_type_clone(ltyp), rhs);
         return cir_expr_create_assign(cir_assign_create(lhs, rhs));
     }
 
@@ -805,7 +805,7 @@ cir_expr_t *c_compile_expr_prefix(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
     if (!val) {
         return NULL;
     }
-    val = array_decay(cc, val);
+    val = cir_array_decay(cc, val);
     if (!val) {
         return NULL;
     }
@@ -842,7 +842,7 @@ cir_expr_t *c_compile_expr_prefix(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
         case C_TKN_NOT: { // Bitwise NOT `~expr`
             c_prim_t conv = usual_arith_conv(cc, val->common.type, C_TYPE_INVALID);
             assert(conv != C_N_PRIM); // Should always be possible.
-            cir_expr_t *cast = raw_cast(cc, expr->pos, C_TYPE_FROM_PRIM(conv), val);
+            cir_expr_t *cast = cir_raw_cast(cc, expr->pos, C_TYPE_FROM_PRIM(conv), val);
             if (!cast) {
                 return NULL;
             }
@@ -858,12 +858,12 @@ cir_expr_t *c_compile_expr_prefix(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
             if (!calc) {
                 return NULL;
             }
-            return raw_cast(cc, expr->pos, type, calc);
+            return cir_raw_cast(cc, expr->pos, type, calc);
         }
         case C_TKN_ADD: { // Arithmetic promote `+`.
             c_prim_t conv = usual_arith_conv(cc, val->common.type, C_TYPE_INVALID);
             assert(conv != C_N_PRIM); // Should always be possible.
-            return raw_cast(cc, expr->pos, C_TYPE_FROM_PRIM(conv), val);
+            return cir_raw_cast(cc, expr->pos, C_TYPE_FROM_PRIM(conv), val);
         }
         case C_TKN_SUB: { // Arithmetic negate `-`.
             cir_expr_t *zero = c_compile_synth_iconst(cc, expr->pos, prim, I128_ZERO);
@@ -942,7 +942,7 @@ cir_expr_t *c_compile_expr_suffix(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
     cir_expr_t *undo
         = expand_calc(cc, expr->pos, expr->oper == C_TKN_INC ? CIR_CALC_SUB : CIR_CALC_ADD, res, one_b, false);
     assert(undo != NULL); // If the calc one worked, so should this one.
-    return raw_cast(cc, expr->pos, type, undo);
+    return cir_raw_cast(cc, expr->pos, type, undo);
 
 err0:
     cir_expr_delete(val);
@@ -973,7 +973,7 @@ cir_expr_t *c_compile_expr_cast(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
         return NULL;
     }
 
-    return raw_cast(cc, cast->pos, type, val);
+    return cir_raw_cast(cc, cast->pos, type, val);
 }
 
 // Compile a call expression.
@@ -987,7 +987,7 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
         if (!arg) {
             errors = true;
         } else {
-            arg = array_decay(cc, arg);
+            arg = cir_array_decay(cc, arg);
             if (!arg) {
                 errors = true;
             } else {
@@ -1035,7 +1035,7 @@ cir_expr_t *c_compile_expr_call(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr
                 cctx_diagnostic(cc->cctx, arg->common.pos, DIAG_ERR, "Incompatible argument type");
                 errors = true;
             } else if (!c_type_is_identical(arg->common.type, expect, false)) {
-                args.arr[i] = raw_cast(cc, arg->common.pos, c_type_clone(expect), arg);
+                args.arr[i] = cir_raw_cast(cc, arg->common.pos, c_type_clone(expect), arg);
                 if (args.arr[i] == NULL) {
                     errors = true;
                 }
@@ -1497,7 +1497,7 @@ cir_expr_t *c_compile_scalar_init(c_compiler_t *cc, cir_scope_t *scope, c_ast_in
         return value;
     }
 
-    return raw_cast(cc, val->pos, C_TYPE_FROM_PRIM(prim), value);
+    return cir_raw_cast(cc, val->pos, C_TYPE_FROM_PRIM(prim), value);
 }
 
 // Compile excess nested initializers.
@@ -1539,6 +1539,7 @@ cir_expr_t *c_compile_compinit(
     // Check type completeness.
     uint64_t size, align;
     if (!c_type_get_size(cc, type, &size, &align)) {
+        c_type_delete(type);
         cctx_diagnostic(cc->cctx, type_pos, DIAG_ERR, "Usage of incomplete type");
         return NULL;
     }
@@ -1556,9 +1557,9 @@ cir_expr_t *c_compile_compinit(
             return cir_expr_create_value(cir_value_create_const(iconst));
 
         } else {
-            return cir_expr_create_value(cir_value_create_comp_const(
-                cir_comp_const_create(init->pos, c_type_clone(type), lilycc_calloc(size, 1))
-            ));
+            return cir_expr_create_value(
+                cir_value_create_comp_const(cir_comp_const_create(init->pos, type, lilycc_calloc(size, 1)))
+            );
         }
     }
 
@@ -1682,7 +1683,7 @@ cir_expr_t *c_compile_compinit(
                     error = true;
 
                 } else {
-                    cir_expr_t *cast = raw_cast(cc, res->common.pos, c_type_clone(cursor.field_type), res);
+                    cir_expr_t *cast = cir_raw_cast(cc, res->common.pos, c_type_clone(cursor.field_type), res);
                     assert(cast != NULL);
                     cir_comp_store_t store = {
                         .offset = cursor.field_offset,

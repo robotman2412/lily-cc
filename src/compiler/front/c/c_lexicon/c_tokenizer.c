@@ -6,6 +6,7 @@
 #include "c_tokenizer.h"
 
 #include "arith128.h"
+#include "c_options.h"
 #include "c_prim.h"
 #include "c_std.h"
 #include "compiler.h"
@@ -166,8 +167,8 @@ static token_t c_tkn_pre_number(tokenizer_t *ctx) {
 }
 
 // Convert preprocessing number token to C number token.
-// TODO: Convert to options, gate binary behind C23 || gnu extension flag, gate _x128 behind Lily-CC extension flag.
-token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
+// TODO: Convert to options, gate binary behind C23 || gnu extension flag, gate i128 behind Lily-CC extension flag.
+token_t c_tkn_conv_number(cctx_t *cctx, c_options_t const *options, token_t const *pre_tkn) {
     i128_t val      = I128_ZERO;
     bool   hasdat   = false;
     bool   toolarge = false;
@@ -182,7 +183,7 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
         if ((c | 0x20) == 'x') {
             base = 16;
             off0 = off1;
-        } else if ((c | 0x20) == 'b') {
+        } else if (options->gnu_ext_enable && (c | 0x20) == 'b') {
             base = 2;
             off0 = off1;
         } else {
@@ -202,7 +203,7 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
         } else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') {
             // Valid digit a-f / A-F.
             digit = (c | 0x20) - 'a' + 10;
-        } else if (hasdat && c == '\'' && c_std >= C_STD_C23) {
+        } else if (hasdat && c == '\'' && options->c_std >= C_STD_C23) {
             // A separator.
             hasdat = false;
             off0   = off1;
@@ -226,35 +227,12 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
 
     // Check for literal suffixes.
     tknoff_t lit_end     = off0;
-    c_prim_t c_prim      = C_PRIM_SINT;
     bool     bad_suffix  = false;
     bool     u_suffix    = false;
     bool     l_suffix    = false;
     bool     ll_suffix   = false;
     bool     i128_suffix = false;
     c                    = tkn_getc(pre_tkn, &off1);
-
-    // Promote the primitive to be bigger if necessary.
-    // TODO: Tokenizer is currently not aware of the C options.
-    i128_t const i32_max = ui128(INT32_MAX);
-    i128_t const u32_max = ui128(UINT32_MAX);
-    i128_t const i64_max = ui128(INT64_MAX);
-    i128_t const u64_max = ui128(UINT64_MAX);
-    // Note: No automatic promotion to 128-bit without explicit suffix;
-    // 128-bit literals are a Lily-C (not even GCC/clang) extension.
-    if (cmp128u(val, i32_max) < 0) {
-        c_prim = C_PRIM_SINT;
-    } else if (cmp128u(val, u32_max) < 0) {
-        c_prim = C_PRIM_UINT;
-    } else if (cmp128u(val, i64_max) < 0) {
-        c_prim = C_PRIM_SLONG;
-    } else if (cmp128u(val, u64_max) < 0) {
-        c_prim = C_PRIM_ULONG;
-    } else if (cmp128u(val, i64_max) < 0) {
-        c_prim = C_PRIM_SLLONG;
-    } else {
-        c_prim = C_PRIM_ULLONG;
-    }
 
     // Unsigned (before).
     if (c == 'u' || c == 'U') {
@@ -265,7 +243,7 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
             bad_suffix = true;
         }
     }
-    // Long / long long / _x128.
+    // Long / long long / i128.
     if (!bad_suffix && (c == 'l' || c == 'L')) {
         off0   = off1;
         int c2 = c;
@@ -279,13 +257,12 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
         } else {
             l_suffix = true;
         }
-    } else if (!bad_suffix && c == '_') {
+    } else if (!bad_suffix && options->lily_ext_enable && (c == 'i' || c == 'I')) {
         tknoff_t pos2 = off1;
-        int      c_x  = tkn_getc(pre_tkn, &pos2);
         int      c_1  = tkn_getc(pre_tkn, &pos2);
         int      c_2  = tkn_getc(pre_tkn, &pos2);
         int      c_8  = tkn_getc(pre_tkn, &pos2);
-        if ((c_x == 'x' || c_x == 'X') && c_1 == '1' && c_2 == '2' && c_8 == '8') {
+        if (c_1 == '1' && c_2 == '2' && c_8 == '8') {
             off0 = off1 = pos2;
             c           = tkn_getc(pre_tkn, &off1);
             i128_suffix = true;
@@ -296,7 +273,7 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
         bad_suffix = true;
     }
     // Unsigned (after).
-    if (!bad_suffix && !u_suffix && c_prim != C_PRIM_SINT && (c == 'u' || c == 'U')) {
+    if (!bad_suffix && !u_suffix && (c == 'u' || c == 'U')) {
         off0     = off1;
         c        = tkn_getc(pre_tkn, &off1);
         u_suffix = true;
@@ -308,20 +285,53 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
         bad_suffix = true;
     }
 
-    // Change primitive type according to literal suffix.
-    if (i128_suffix && c_prim < C_PRIM_S128) {
-        c_prim = C_PRIM_S128;
-    } else if (ll_suffix && c_prim < C_PRIM_SLLONG) {
-        c_prim = C_PRIM_SLLONG;
-    } else if (l_suffix && c_prim < C_PRIM_SLONG) {
-        c_prim = C_PRIM_SLONG;
-    }
-    if (hi64(val) != 0 && !i128_suffix) {
-        val      = ui128(lo64(val));
-        toolarge = true;
-    }
-    if (u_suffix) {
-        c_prim |= 1; // Unsigned primitives have uneven encoding in the enum.
+    // Determine the constant's primitive type.
+    c_prim_t c_prim;
+    i128_t   int_max   = options->int32 ? ui128(INT32_MAX) : ui128(INT16_MAX);
+    i128_t   uint_max  = options->int32 ? ui128(UINT32_MAX) : ui128(UINT16_MAX);
+    i128_t   long_max  = options->long64 ? ui128(INT64_MAX) : ui128(INT32_MAX);
+    i128_t   ulong_max = options->long64 ? ui128(UINT64_MAX) : ui128(UINT32_MAX);
+    i128_t   llong_max = ui128(INT64_MAX);
+    // Note: No automatic promotion to 128-bit without explicit suffix;
+    // 128-bit literals are a Lily-C (not even GCC/clang) extension.
+    if (base == 10 && !u_suffix) {
+        if (i128_suffix) {
+            c_prim = C_PRIM_S128;
+        } else if (ll_suffix || cmp128u(val, long_max) > 0) {
+            c_prim = C_PRIM_SLLONG;
+        } else if (l_suffix || cmp128u(val, int_max) > 0) {
+            c_prim = C_PRIM_SLONG;
+        } else {
+            c_prim = C_PRIM_SINT;
+        }
+    } else if (base == 10 || u_suffix) {
+        if (i128_suffix) {
+            c_prim = C_PRIM_U128;
+        } else if (ll_suffix || cmp128u(val, ulong_max) > 0) {
+            c_prim = C_PRIM_ULLONG;
+        } else if (l_suffix || cmp128u(val, uint_max) > 0) {
+            c_prim = C_PRIM_ULONG;
+        } else {
+            c_prim = C_PRIM_UINT;
+        }
+    } else /* base != 10 && !u_suffix */ {
+        if (i128_suffix && cmp128u(val, I128_MAX) > 0) {
+            c_prim = C_PRIM_U128;
+        } else if (i128_suffix) {
+            c_prim = C_PRIM_S128;
+        } else if (cmp128u(val, llong_max) > 0) {
+            c_prim = C_PRIM_ULLONG;
+        } else if (ll_suffix || cmp128u(val, ulong_max) > 0) {
+            c_prim = C_PRIM_SLLONG;
+        } else if (cmp128u(val, long_max) > 0) {
+            c_prim = C_PRIM_ULONG;
+        } else if (l_suffix || cmp128u(val, uint_max) > 0) {
+            c_prim = C_PRIM_SLONG;
+        } else if (cmp128u(val, int_max) > 0) {
+            c_prim = C_PRIM_UINT;
+        } else {
+            c_prim = C_PRIM_SINT;
+        }
     }
 
     if (bad_suffix && hasdat) {
@@ -353,22 +363,10 @@ token_t c_tkn_conv_number(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
             .strval_len = 0,
         };
     } else if (toolarge) {
-        char dec[40];
-        itoa128(val, 1, dec);
-        char hex[33];
-        if (hi64(val) == 0) {
-            snprintf(hex, sizeof(hex), "%" PRIx64, lo64(val));
-        } else {
-            snprintf(hex, sizeof(hex), "%" PRIx64 "%016" PRIx64, hi64(val), lo64(val));
-        }
-        cctx_diagnostic(
-            cctx,
-            pre_tkn->pos,
-            DIAG_WARN,
-            "Constant is too large and was truncated to %s (0x%s)",
-            dec,
-            hex
-        );
+        cctx_diagnostic(cctx, pre_tkn->pos, DIAG_ERR, "Integer literal is too large, even for 128-bit");
+    } else if (c_prim < C_PRIM_S128 && cmp128u(val, ui128(UINT64_MAX)) > 0) {
+        cctx_diagnostic(cctx, pre_tkn->pos, DIAG_ERR, "Integer literal is too large, but would fit 128-bit");
+        cctx_diagnostic(cctx, pre_tkn->pos, DIAG_HINT, "If a 128-bit literal was intended, append the `i128` suffix");
     }
     return (token_t){
         .type       = TOKENTYPE_ICONST,
@@ -542,8 +540,8 @@ static int c_str_conv_octal(cctx_t *cctx, token_t const *pre_tkn, tknoff_t *off,
 }
 
 // Convert preprocessing string token to C string token.
-token_t c_tkn_conv_str(cctx_t *cctx, long c_std, token_t const *pre_tkn) {
-    (void)c_std;
+token_t c_tkn_conv_str(cctx_t *cctx, c_options_t const *options, token_t const *pre_tkn) {
+    (void)options;
     size_t cap     = 32;
     size_t len     = 0;
     char  *ptr     = lilycc_malloc(cap);
@@ -788,7 +786,7 @@ retry:
         if (c_ctx->preproc_mode) {
             return tkn;
         }
-        token_t res = c_tkn_conv_str(ctx->cctx, c_ctx->options->c_std, &tkn);
+        token_t res = c_tkn_conv_str(ctx->cctx, c_ctx->options, &tkn);
         tkn_delete(tkn);
         return res;
     } else if (c == '\"') {
@@ -796,7 +794,7 @@ retry:
         if (c_ctx->preproc_mode) {
             return tkn;
         }
-        token_t res = c_tkn_conv_str(ctx->cctx, c_ctx->options->c_std, &tkn);
+        token_t res = c_tkn_conv_str(ctx->cctx, c_ctx->options, &tkn);
         tkn_delete(tkn);
         return res;
     }
@@ -813,7 +811,7 @@ retry:
             if (c_ctx->preproc_mode) {
                 return tkn;
             }
-            token_t res = c_tkn_conv_number(ctx->cctx, c_ctx->options->c_std, &tkn);
+            token_t res = c_tkn_conv_number(ctx->cctx, c_ctx->options, &tkn);
             tkn_delete(tkn);
             return res;
         }
@@ -826,7 +824,7 @@ retry:
         if (c_ctx->preproc_mode) {
             return tkn;
         }
-        token_t res = c_tkn_conv_number(ctx->cctx, c_ctx->options->c_std, &tkn);
+        token_t res = c_tkn_conv_number(ctx->cctx, c_ctx->options, &tkn);
         tkn_delete(tkn);
         return res;
     }

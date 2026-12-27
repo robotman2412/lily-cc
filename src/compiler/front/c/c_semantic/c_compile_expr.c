@@ -1088,21 +1088,20 @@ cir_expr_t *c_compile_expr_iconst(c_compiler_t *cc, cir_scope_t *scope, c_ast_ex
 cir_expr_t *c_compile_expr_sconst(c_compiler_t *cc, cir_scope_t *scope, c_ast_expr_sconst_t const *sconst) {
     (void)scope;
 
-    // String literals have type `char[N]`, NUL-terminated.
+    // The parser includes the terminating NUL in the array length.
     size_t len = sconst->value.len;
-    if (len > INT32_MAX - 1) {
+    if (len > INT32_MAX) {
         cctx_diagnostic(cc->cctx, sconst->pos, DIAG_ERR, "String constant exceeds implementation limits");
         return NULL;
     }
-    uint8_t *blob = lilycc_malloc(len + 1);
+    uint8_t *blob = lilycc_malloc(len);
     memcpy(blob, sconst->value.arr, len);
-    blob[len] = 0;
 
     c_type_t type        = {0};
     type.extra           = lilycc_calloc(1, sizeof(c_bigtype_t));
     type.extra->refcount = 1;
     type.extra->inner    = C_TYPE_FROM_PRIM(C_PRIM_CHAR);
-    type.extra->length   = (int32_t)len + 1;
+    type.extra->length   = (int32_t)len;
     type.prim            = C_COMP_ARRAY;
     type.qual.q_const    = true;
 

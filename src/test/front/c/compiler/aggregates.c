@@ -113,6 +113,34 @@ static int check_array_literal(char const *source, int32_t length, size_t size, 
     return failed;
 }
 
+static int check_decl_conversion(char const *source, bool expect_error) {
+    cctx_t           *ctx    = cctx_create();
+    srcfile_t        *src    = srcfile_create(ctx, "<conversion>", source, strlen(source));
+    c_compiler_t     *cc     = c_compiler_create(ctx, c_test_options);
+    c_parser_t       *parser = c_parser_create(cc, c_tokenizer_create(cc, src, false));
+    c_ast_def_list_t *ast    = c_parse(parser);
+    cir_trans_unit_t *cir    = ctx->diagnostics.len ? NULL : c_compile(cc, ast);
+    bool              error  = false;
+    dlist_foreach_node(diagnostic_t, diag, &ctx->diagnostics) {
+        error |= diag->lvl == DIAG_ERR;
+    }
+    int failed = !cir || error != expect_error;
+    if (!failed && !expect_error) {
+        cir_decl_t *decl
+            = cir->units.len == 1 && cir->units.arr[0]->tag == CIR_UNIT_DECL ? cir->units.arr[0]->decl : NULL;
+        failed = !decl || !decl->init || !c_type_is_identical(decl->type, decl->init->common.type, false);
+    }
+    if (failed)
+        fprintf(stderr, "Unexpected initializer conversion for %s\n", source);
+    if (cir)
+        cir_trans_unit_delete(cir);
+    c_ast_def_list_delete(ast);
+    c_parser_delete(parser);
+    c_compiler_delete(cc);
+    cctx_delete(ctx);
+    return failed;
+}
+
 int main(void) {
     int failed = 0;
 
@@ -121,6 +149,16 @@ int main(void) {
     failed += check_array_literal("(int[]){1, 2, 3}", 3, 12, (uint8_t[]){1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0});
     failed += check_array_literal("(char[]){[3] = 4, 5, [1] = 2}", 5, 5, (uint8_t[]){0, 2, 0, 4, 5});
     failed += check_array_literal("(char[][2]){1, 2, 3}", 2, 4, (uint8_t[]){1, 2, 3, 0});
+
+    failed += check_decl_conversion("short n = 42;", false);
+    failed += check_decl_conversion("char *p = \"abc\";", false);
+    failed += check_decl_conversion("int a[] = (short[]){1, 2};", true);
+    failed += check_decl_conversion("int a[2] = 42;", true);
+
+    failed += c_compiler_test_aggregates("<string>", "char s[] = \"abc\";", 4, 1, (uint8_t[]){'a', 'b', 'c', 0});
+    failed += c_compiler_test_aggregates("<string utf-8>", "char s[] = \"\\u0100\";", 3, 1, (uint8_t[]){0xc4, 0x80, 0});
+    failed += c_compiler_test_aggregates("<literal>", "short a[] = (short[]){1, 2};", 4, 2, (uint8_t[]){1, 0, 2, 0});
+    failed += c_compiler_test_aggregates("<inferred>", "short a[] = {1, 2};", 4, 2, (uint8_t[]){1, 0, 2, 0});
 
     // Straight-forward initialization.
     failed += c_compiler_test_aggregates(
@@ -196,7 +234,7 @@ int main(void) {
         "    0xf00dbabe,\n"
         "    0xdeadbeef,\n"
         "  },\n"
-        "  9999999999999,"
+        "  9999999999999,\n"
         "};\n",
         28,
         4,

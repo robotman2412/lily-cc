@@ -43,7 +43,7 @@ if riscv_gcc.found() and qemu_riscv.found()
                 command: [riscv_gcc, '-O2', '-static', '@INPUT@', '-o', '@OUTPUT@'],
             )
             foreach scenario : ['narrow', 'wide']
-                test('riscv-abi-return-' + scenario, qemu_riscv, args: [driver, scenario])
+                test('riscv-abi-return-' + scenario, qemu_riscv, suite: 'emulator', args: [driver, scenario])
             endforeach
             continue
         endif
@@ -57,7 +57,7 @@ if riscv_gcc.found() and qemu_riscv.found()
                     command: [riscv_gcc, '-static', '-DJUMP_REG="' + reg + '"', '@INPUT@', '-o', '@OUTPUT@'],
                 )
                 foreach scenario : ['scalar', 'pointer', 'expression', 'arguments', 'ten-arguments', 'repeated', 'by-value', 'hidden-return']
-                    test(name + '-' + scenario, qemu_riscv, args: [driver, scenario])
+                    test(name + '-' + scenario, qemu_riscv, suite: 'emulator', args: [driver, scenario])
                 endforeach
             endforeach
             continue
@@ -68,6 +68,6 @@ if riscv_gcc.found() and qemu_riscv.found()
             output: case_name + '.elf',
             command: [riscv_gcc, '-static', '@INPUT@', '-o', '@OUTPUT@'],
         )
-        test('riscv-' + case_name, qemu_riscv, args: [program])
+        test('riscv-' + case_name, qemu_riscv, suite: 'emulator', args: [program])
     endforeach
 endif

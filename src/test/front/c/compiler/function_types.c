@@ -108,6 +108,29 @@ static int check_source(char const *source, long standard, signature_t const *ex
     return res;
 }
 
+static int check_failed_definition(void) {
+    char const             source[] = "void f(void) { goto missing; }";
+    cctx_t                *ctx      = cctx_create();
+    srcfile_t             *src      = srcfile_create(ctx, "<failed definition>", source, strlen(source));
+    c_compiler_t          *cc       = c_compiler_create(ctx, c_test_options);
+    c_parser_t            *parser   = c_parser_create(cc, c_tokenizer_create(cc, src, false));
+    c_ast_def_list_t      *ast      = c_parse(parser);
+    cir_trans_unit_t      *cir      = ctx->diagnostics.len ? NULL : c_compile(cc, ast);
+    cir_scope_val_t const *entry    = cir ? cir_scope_lookup_value(cir->scope, "f") : NULL;
+    int failed = ctx->diagnostics.len != 1 || !entry || entry->tag != CIR_SCOPE_VAL_DECL || cir->units.len != 1
+                 || cir->units.arr[0]->tag != CIR_UNIT_DECL || entry->decl != cir->units.arr[0]->decl
+                 || entry->decl->type.extra->refcount != 1;
+    if (failed)
+        fprintf(stderr, "Failed definition did not retain its declaration\n");
+    if (cir)
+        cir_trans_unit_delete(cir);
+    c_ast_def_list_delete(ast);
+    c_parser_delete(parser);
+    c_compiler_delete(cc);
+    cctx_delete(ctx);
+    return failed;
+}
+
 int main() {
     int failed = check_source(fixed_source, C_STD_C23, NULL);
 
@@ -121,6 +144,9 @@ int main() {
     failed          += check_source("void f();", C_STD_C23, &decl);
     failed          += check_source("void f(void);", C_STD_C17, &decl);
     failed          += check_source("void f(void) {}", C_STD_C17, &def);
+
+    failed += check_source("void f(void) { f(); }", C_STD_C23, &def);
+    failed += check_failed_definition();
 
     return failed;
 }

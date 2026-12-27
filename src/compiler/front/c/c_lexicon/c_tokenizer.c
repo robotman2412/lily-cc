@@ -183,7 +183,7 @@ token_t c_tkn_conv_number(cctx_t *cctx, c_options_t const *options, token_t cons
         if ((c | 0x20) == 'x') {
             base = 16;
             off0 = off1;
-        } else if (options->gnu_ext_enable && (c | 0x20) == 'b') {
+        } else if ((options->gnu_ext_enable || options->c_std >= C_STD_C23) && (c | 0x20) == 'b') {
             base = 2;
             off0 = off1;
         } else {

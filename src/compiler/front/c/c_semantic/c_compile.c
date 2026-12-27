@@ -158,20 +158,48 @@ cir_unit_t *
     }
     assert(name != NULL);
 
+    uint64_t size, align;
+    bool     complete = c_type_get_size(cc, type, &size, &align);
+
     // Compile initializer, if present.
     cir_expr_t *init = NULL;
     if (ast->init) {
         if (ast->init->tag == C_AST_TAG_INITVAL_COMPOUND) {
+            // c_compile_compinit checks for type completeness and handles implied array lengths.
             init = c_compile_compinit(cc, scope, c_type_clone(type), ast->decl->pos, ast->init->initval_compound);
         } else {
             assert(ast->init->tag == C_AST_TAG_INITVAL_EXPR);
-            if (type.prim < C_PRIM_VOID) {
-                init = c_compile_scalar_init(cc, scope, ast->init, type.prim);
-            } else {
-                init = c_compile_expr(cc, scope, ast->init->initval_expr);
+            init = c_compile_expr(cc, scope, ast->init->initval_expr);
+        }
+
+        if (init && type.prim == C_COMP_ARRAY && type.extra->length == -1
+            && init->common.type.prim == C_COMP_ARRAY && init->common.type.extra->length >= 0
+            && c_type_is_identical(type.extra->inner, init->common.type.extra->inner, false)) {
+            c_qual_t qual = type.qual;
+            c_type_delete(type);
+            type      = c_type_clone(init->common.type);
+            type.qual = qual;
+        } else if (init) {
+            if (!complete) {
+                cir_expr_delete(init);
+                goto incomplete_type;
+            }
+            if (type.prim == C_COMP_POINTER) {
+                init = cir_array_decay(cc, init);
+            }
+            if (init && !c_type_is_identical(type, init->common.type, false)) {
+                if (!c_type_is_compatible(type, init->common.type) || !c_type_is_castable(type, init->common.type)) {
+                    cctx_diagnostic(cc->cctx, init->common.pos, DIAG_ERR, "Incompatible initializer type");
+                    cir_expr_delete(init);
+                    init = NULL;
+                } else {
+                    init = cir_raw_cast(cc, init->common.pos, c_type_clone(type), init);
+                }
             }
         }
         // If `init == NULL`, we still want the decl to be created to avoid noisy error recovery.
+    } else if (!complete && type.prim != C_COMP_FUNCTION) {
+        goto incomplete_type;
     }
 
     cir_decl_t *decl = cir_decl_create(name->pos, type, lilycc_strdup(name->name), init);
@@ -182,11 +210,16 @@ cir_unit_t *
     }
 
     return cir_unit_create_decl(decl);
+
+incomplete_type:
+    cctx_diagnostic(cc->cctx, ast->decl->pos, DIAG_ERR, "Usage of incomplete type");
+    c_type_delete(type);
+    return NULL;
 }
 
 // Compile a function definition unit.
 cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_t const *def) {
-    bool errors;
+    bool errors = false;
 
     // Compile decl type.
     c_type_t             type = c_compile_spec_qual_list(cc, def->spec_qual, scope);
@@ -196,18 +229,20 @@ cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_
             cctx_diagnostic(cc->cctx, def->spec_qual->pos, DIAG_ERR, "typedef not allowed here");
             errors = true;
         }
-        type   = c_compile_type(cc, scope, type, def->declarator, &name);
-        errors = !c_type_is_valid(type);
+        type    = c_compile_type(cc, scope, type, def->declarator, &name);
+        errors |= !c_type_is_valid(type);
     } else {
         errors = true;
     }
 
+    // Make the function visible to recursive calls while compiling its body.
+    cir_decl_t *implicit_decl = NULL;
     if (!errors) {
-        cir_decl_t *decl = cir_decl_create(name->pos, c_type_clone(type), lilycc_strdup(name->name), NULL);
-
-        if (!cir_scope_add_decl(cc->cctx, scope, decl)) {
-            cir_decl_delete(decl);
-            errors = true;
+        implicit_decl = cir_decl_create(name->pos, c_type_clone(type), lilycc_strdup(name->name), NULL);
+        if (!cir_scope_add_decl(cc->cctx, scope, implicit_decl)) {
+            cir_decl_delete(implicit_decl);
+            implicit_decl = NULL;
+            errors        = true;
         }
     }
 
@@ -228,6 +263,7 @@ cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_
             if (cir_scope_add_decl(cc->cctx, func_scope, decl)) {
                 vec_push(&units, cir_unit_create_decl(decl));
             } else {
+                cir_decl_delete(decl);
                 errors = true;
             }
         }
@@ -262,24 +298,20 @@ cir_unit_t *c_compile_func(c_compiler_t *cc, cir_scope_t *scope, c_ast_def_func_
         cir_scope_delete(func_scope);
         vec_clear(&body);
 
-        // For error recovery, we try to at least emit a decl of the function if the type is valid.
-        if (c_type_is_valid(type)) {
-            cir_decl_t *decl = cir_decl_create(name->pos, type, lilycc_strdup(name->name), NULL);
-            if (!cir_scope_add_decl(cc->cctx, scope, decl)) {
-                cir_decl_delete(decl);
-                return NULL;
-            }
-            return cir_unit_create_decl(decl);
-        }
-
-        return NULL;
+        c_type_delete(type);
+        return implicit_decl ? cir_unit_create_decl(implicit_decl) : NULL;
     }
 
     cir_func_t *func = cir_func_create(name->pos, func_scope, type, lilycc_strdup(name->name), body);
     if (!cir_scope_add_func(cc->cctx, scope, func)) {
         cir_func_delete(func);
-        return NULL;
+        return cir_unit_create_decl(implicit_decl);
     }
+#ifndef NDEBUG
+    cir_scope_val_t const *entry = cir_scope_lookup_value(scope, name->name);
+    assert(entry && entry->tag == CIR_SCOPE_VAL_FUNC && entry->func == func);
+#endif
+    cir_decl_delete(implicit_decl);
     return cir_unit_create_func(func);
 }
 

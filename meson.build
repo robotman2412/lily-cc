@@ -18,6 +18,7 @@ project(
 
 add_test_setup(
     'valgrind',
+    exclude_suites: ['emulator'],
     exe_wrapper: ['valgrind', '--leak-check=yes', '--error-exitcode=133'],
 )
 

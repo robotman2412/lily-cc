@@ -894,7 +894,7 @@ static bool cir_scope_add_value(cctx_t *ctx, cir_scope_t *scope, char const *nam
     }
     assert(scope != NULL);
 
-    cir_scope_val_t const *exist = map_get(&scope->values, name);
+    cir_scope_val_t *exist = map_get(&scope->values, name);
     if (exist) {
         c_type_t exist_type = C_TYPE_INVALID; // Non-owning.
         switch (exist->tag) {
@@ -915,8 +915,9 @@ static bool cir_scope_add_value(cctx_t *ctx, cir_scope_t *scope, char const *nam
         // TODO: Check for `extern` on non-function types.
 
         if (compatible_func && exist->tag == CIR_SCOPE_VAL_DECL && val.tag == CIR_SCOPE_VAL_FUNC) {
-            // Definition of forward-declared function.
-            map_remove(&scope->values, name);
+            // Existing expressions, including recursive calls, borrow this entry.
+            *exist = val;
+            return true;
 
         } else if (compatible_func && val.tag == CIR_SCOPE_VAL_DECL) {
             // Both are functions; if their types are compatible, that is due to forward-declaration.

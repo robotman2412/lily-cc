@@ -815,8 +815,8 @@ ir_code_t *c_lower_stmt_for(c_compiler_t *cc, ir_code_t *code, c_lower_scope_t *
         .tmpvals         = scope->tmpvals,
         .case_labels     = scope->case_labels,
         .vars            = STR_MAP_EMPTY,
-        .break_target    = check,
-        .continue_target = out,
+        .break_target    = out,
+        .continue_target = inc,
     };
 
     if (for_loop->init) {
@@ -865,8 +865,8 @@ ir_code_t *
         .tmpvals         = scope->tmpvals,
         .case_labels     = scope->case_labels,
         .vars            = STR_MAP_EMPTY,
-        .break_target    = check,
-        .continue_target = out,
+        .break_target    = out,
+        .continue_target = check,
     };
 
     if (while_loop->is_do_while) {

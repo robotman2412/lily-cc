@@ -2,7 +2,7 @@ test_cases = [
     'abi-clobber',
     # 'abi-return',
     'empty',
-    # 'control-flow',
+    'control-flow',
     'crc32',
     'doubly-linked-list',
     'int-unary',

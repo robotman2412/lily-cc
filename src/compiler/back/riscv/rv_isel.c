@@ -66,33 +66,39 @@ static ir_insn_t *rv_emit_rr_copy(rv_profile_t const *profile, ir_insnloc_t loc,
 }
 
 static ir_insn_t *rv_emit_rr_zeroext(
-    rv_profile_t const *profile, ir_insnloc_t loc, ir_retval_t dest, ir_operand_t src, unsigned int dest_bit
+    rv_profile_t const *profile,
+    ir_insnloc_t        loc,
+    ir_retval_t         dest,
+    ir_operand_t        src,
+    unsigned int        dest_bit,
+    unsigned int        src_bit
 ) {
-    unsigned int xlen = profile->ext_enabled[RV_64] ? 64 : 32;
-    if (dest_bit == xlen) {
+    unsigned int trunc_bit = dest_bit < src_bit ? dest_bit : src_bit;
+    unsigned int xlen      = profile->ext_enabled[RV_64] ? 64 : 32;
+    if (trunc_bit == xlen) {
         // mv dest, src
         ir_insn_t *node  = rv_add_mv(loc, dest, src);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         return node;
-    } else if (dest_bit == 32 && profile->ext_enabled[RV_64]) {
+    } else if (dest_bit == 32 && src_bit == 32 && profile->ext_enabled[RV_64]) {
         // addiw dest, src, 0
         // This is actually a sign-extension; that is intentional.
         // RISC-V sign-extends 32-bit values to XLEN, even unsigned ones.
         ir_insn_t *node  = rv_add_addiw(loc, dest, src, 0);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
         return node;
-    } else if (dest_bit < 12) {
-        // andi dest, src, (1 << dest_bit) - 1
-        ir_insn_t *node  = rv_add_andi(loc, dest, src, (1 << dest_bit) - 1);
+    } else if (trunc_bit < 12) {
+        // andi dest, src, (1 << trunc_bit) - 1
+        ir_insn_t *node  = rv_add_andi(loc, dest, src, (1 << trunc_bit) - 1);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         return node;
     } else {
         ir_var_t  *tmpvar  = ir_var_create(ir_insnloc_code(loc)->func, ir_operand_prim(src), NULL);
-        // slli tmp, src, XLEN - dest_bit
-        ir_insn_t *node1   = rv_add_slli(loc, IR_RETVAL_VAR(tmpvar), src, (int)(xlen - dest_bit));
+        // slli tmp, src, XLEN - trunc_bit
+        ir_insn_t *node1   = rv_add_slli(loc, IR_RETVAL_VAR(tmpvar), src, (int)(xlen - trunc_bit));
         loc                = IR_AFTER_INSN(node1);
-        ir_insn_t *node2   = rv_add_srli(loc, dest, IR_OPERAND_VAR(tmpvar), (int)(xlen - dest_bit));
-        // srli dest, tmp, XLEN - dest_bit
+        ir_insn_t *node2   = rv_add_srli(loc, dest, IR_OPERAND_VAR(tmpvar), (int)(xlen - trunc_bit));
+        // srli dest, tmp, XLEN - trunc_bit
         node1->flags      |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         node2->flags      |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_ZEROEXT;
         return node2;
@@ -100,26 +106,32 @@ static ir_insn_t *rv_emit_rr_zeroext(
 }
 
 static ir_insn_t *rv_emit_rr_signext(
-    rv_profile_t const *profile, ir_insnloc_t loc, ir_retval_t dest, ir_operand_t src, unsigned int dest_bit
+    rv_profile_t const *profile,
+    ir_insnloc_t        loc,
+    ir_retval_t         dest,
+    ir_operand_t        src,
+    unsigned int        dest_bit,
+    unsigned int        src_bit
 ) {
-    unsigned int xlen = profile->ext_enabled[RV_64] ? 64 : 32;
-    if (dest_bit == xlen) {
+    unsigned int trunc_bit = dest_bit < src_bit ? dest_bit : src_bit;
+    unsigned int xlen      = profile->ext_enabled[RV_64] ? 64 : 32;
+    if (trunc_bit == xlen) {
         // mv dest, src
         ir_insn_t *node  = rv_add_mv(loc, dest, src);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
         return node;
-    } else if (dest_bit == 32 && profile->ext_enabled[RV_64]) {
+    } else if (trunc_bit == 32 && profile->ext_enabled[RV_64]) {
         // addiw dest, src, 0
         ir_insn_t *node  = rv_add_addiw(loc, dest, src, 0);
         node->flags     |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
         return node;
     } else {
         ir_var_t  *tmpvar  = ir_var_create(ir_insnloc_code(loc)->func, ir_operand_prim(src), NULL);
-        // slli tmp, src, XLEN - dest_bit
-        ir_insn_t *node1   = rv_add_slli(loc, IR_RETVAL_VAR(tmpvar), src, (int)(xlen - dest_bit));
+        // slli tmp, src, XLEN - trunc_bit
+        ir_insn_t *node1   = rv_add_slli(loc, IR_RETVAL_VAR(tmpvar), src, (int)(xlen - trunc_bit));
         loc                = IR_AFTER_INSN(node1);
-        ir_insn_t *node2   = rv_add_srai(loc, dest, IR_OPERAND_VAR(tmpvar), (int)(xlen - dest_bit));
-        // srai dest, tmp, XLEN - dest_bit
+        ir_insn_t *node2   = rv_add_srai(loc, dest, IR_OPERAND_VAR(tmpvar), (int)(xlen - trunc_bit));
+        // srai dest, tmp, XLEN - trunc_bit
         node1->flags      |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
         node2->flags      |= IR_INSN_FLAG_RR_COPY | IR_INSN_FLAG_CLAMPING | IR_INSN_FLAG_SIGNEXT;
         return node2;
@@ -172,13 +184,8 @@ static ir_insn_t *rv_isel_rr_signext(rv_profile_t const *profile, ir_insn_t *ins
     unsigned int ret_bit = ir_prim_bits(insn->returns[0].dest_var->orig_prim_type);
     unsigned int val_bit = ir_prim_bits(insn->operands[0].var->orig_prim_type);
 
-    ir_insn_t *new_node = rv_emit_rr_signext(
-        profile,
-        IR_BEFORE_INSN(insn),
-        insn->returns[0],
-        insn->operands[0],
-        ret_bit < val_bit ? ret_bit : val_bit
-    );
+    ir_insn_t *new_node
+        = rv_emit_rr_signext(profile, IR_BEFORE_INSN(insn), insn->returns[0], insn->operands[0], ret_bit, val_bit);
 
     ir_insn_delete(insn);
     return new_node;
@@ -194,13 +201,8 @@ static ir_insn_t *rv_isel_rr_zeroext(rv_profile_t const *profile, ir_insn_t *ins
     unsigned int ret_bit = ir_prim_bits(insn->returns[0].dest_var->orig_prim_type);
     unsigned int val_bit = ir_prim_bits(insn->operands[0].var->orig_prim_type);
 
-    ir_insn_t *new_node = rv_emit_rr_zeroext(
-        profile,
-        IR_BEFORE_INSN(insn),
-        insn->returns[0],
-        insn->operands[0],
-        ret_bit < val_bit ? ret_bit : val_bit
-    );
+    ir_insn_t *new_node
+        = rv_emit_rr_zeroext(profile, IR_BEFORE_INSN(insn), insn->returns[0], insn->operands[0], ret_bit, val_bit);
 
     ir_insn_delete(insn);
     return new_node;

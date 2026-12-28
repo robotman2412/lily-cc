@@ -413,10 +413,18 @@ c_lower_expr_t c_lower_expr_cast(c_compiler_t *cc, ir_code_t *code, c_lower_scop
         ir_op1_type_t op1;
         if (c_type_is_identical(cast->common.type, cast->value->common.type, false)) {
             op1 = IR_OP1_mov;
-        } else if (c_prim_is_sint(cc->options.char_is_signed, cast->value->common.type.prim)) {
-            op1 = IR_OP1_signext;
+        } else if (cast_prim <= ir_operand_prim(res.val)) {
+            if (c_prim_is_sint(cc->options.char_is_signed, cast->common.type.prim)) {
+                op1 = IR_OP1_signext;
+            } else {
+                op1 = IR_OP1_zeroext;
+            }
         } else {
-            op1 = IR_OP1_zeroext;
+            if (c_prim_is_sint(cc->options.char_is_signed, cast->value->common.type.prim)) {
+                op1 = IR_OP1_signext;
+            } else {
+                op1 = IR_OP1_zeroext;
+            }
         }
         ir_add_expr1(IR_APPEND(code), IR_RETVAL_VAR(tmpvar), op1, res.val);
 

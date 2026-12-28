@@ -161,7 +161,7 @@ static void compile_c(cctx_t *cctx, srcfile_t *src, backend_profile_t *profile) 
             .c_std           = C_STD_def,
             .gnu_ext_enable  = true,
             .lily_ext_enable = true,
-            .char_is_signed  = true,
+            .char_is_signed  = false,
             .short16         = true,
             .int32           = true,
             .long64          = true,

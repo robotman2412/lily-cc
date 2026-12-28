@@ -1,6 +1,6 @@
 test_cases = [
     'abi-clobber',
-    # 'abi-return',
+    'abi-return',
     'empty',
     'control-flow',
     'crc32',
